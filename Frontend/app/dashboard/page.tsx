@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { errorMessage, getPrivacyProfile, type PrivacyProfile } from '@/lib/api';
 import { themeFrequency, timesPhrase, toEmotionSeries, toThemeLabel } from '@/lib/dashboard';
+import WeeklyLetters from '@/components/WeeklyLetters';
 
 export default function ProgressDashboard() {
   const [data, setData] = useState<PrivacyProfile | null>(null);
@@ -31,6 +32,10 @@ export default function ProgressDashboard() {
         ) : (
           <Reflections data={data} />
         ))}
+
+        <div className="mt-16">
+          <WeeklyLetters />
+        </div>
       </div>
     </div>
   );

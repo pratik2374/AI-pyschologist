@@ -46,6 +46,15 @@ export default function PrivacyPage() {
       </section>
 
       <section>
+        <h2>Weekly reflections</h2>
+        <p>
+          Only if you turn them on (continuous-thread mode): every Sunday morning Dr. Aria writes a short letter about your week
+          from that week&apos;s conversations. It is encrypted like your messages and read on the Reflections page. We email
+          you only a notice that it is ready — the letter itself is never sent by email. You can turn this off at any time.
+        </p>
+      </section>
+
+      <section>
         <h2>Who processes it</h2>
         <ul>
           <li>

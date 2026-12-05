@@ -124,6 +124,14 @@ export const getHelplines = () => apiFetch<{ helplines: Helpline[] }>('/safety/h
 
 export const deleteAccount = () => apiFetch('/privacy/account', withJson('DELETE', { confirmDelete: true }));
 
+export type ReportsResponse = {
+  available: boolean;
+  optedIn: boolean;
+  reports: { id: string; weekOf: string; letter: string; createdAt: string }[];
+};
+
+export const getReports = () => apiFetch<ReportsResponse>('/privacy/reports');
+
 export const getPrivacyProfile = () => apiFetch<PrivacyProfile>('/privacy/profile');
 
 // Private mode sends the device-held contact with the tap; the server never stores it.

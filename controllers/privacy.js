@@ -79,6 +79,42 @@ exports.viewProfile = async (req, res) => {
 };
 
 
+// ── Weekly reflections ────────────────────────────────────────────────────────
+
+/**
+ * GET /privacy/reports
+ * The user's weekly reflections (newest first, up to a year), opened with their key.
+ * Private-mode accounts have none: reflections need the stored conversation.
+ */
+exports.listReports = async (req, res) => {
+    try {
+        const userId = req.decoded?.userid;
+        const user = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted reportOptIn').lean();
+        if (user?.encryptionMode !== 'A') {
+            return res.status(200).json({ success: true, available: false, optedIn: false, reports: [] });
+        }
+
+        const vault = vaultFor(user);
+        const reports = await WeeklyReport.find({ userId, status: 'ready' })
+            .sort({ weekOf: -1 })
+            .limit(52)
+            .select('weekOf reportContent createdAt')
+            .lean();
+
+        return res.status(200).json({
+            success:   true,
+            available: true,
+            optedIn:   Boolean(user.reportOptIn),
+            reports:   reports.map(r => ({ id: r._id, weekOf: r.weekOf, letter: vault.open(r.reportContent), createdAt: r.createdAt }))
+        });
+
+    } catch (err) {
+        console.error('[Reports] List failed:', err.message);
+        return res.status(500).json({ success: false, message: 'Error loading your reflections' });
+    }
+};
+
+
 // ── Emergency Contact ─────────────────────────────────────────────────────────
 
 /**

@@ -11,7 +11,8 @@ const {
     updateEmergencyContact,
     getEmergencyContact,
     deleteAccount,
-    switchToPrivate
+    switchToPrivate,
+    listReports
 } = require("../controllers/privacy");
 const { helplines, notifyContact, safetyReport } = require("../controllers/safety");
 
@@ -74,6 +75,7 @@ route.post("/chat/summarize",         AuthN, isVisitor, chatLimiter, summarizeCh
 
 // ─── Privacy (protected) ──────────────────────────────────────────────────────
 route.get("/privacy/profile",                  AuthN, isVisitor, viewProfile);
+route.get("/privacy/reports",                  AuthN, isVisitor, listReports);
 route.get("/privacy/emergency-contact",        AuthN, isVisitor, getEmergencyContact);
 route.put("/privacy/emergency-contact",        AuthN, isVisitor, updateEmergencyContact);
 route.delete("/privacy/account",               AuthN, isVisitor, deleteAccount);

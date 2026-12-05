@@ -1,17 +1,14 @@
-// Weekly Report Generator
-// Called by the weekly cron job for each opted-in Mode A user.
+// Weekly reflection for one opted-in Mode A user and one scheduled week
+// (ai/reportSchedule.js):
 //
-// Pipeline:
-//   1. Fetch user, recent messages (7 days), recent chapter summaries, profile
-//   2. Build a report generation prompt for the 70B model
-//   3. Generate the report — written in Dr. Aria's voice, as a letter to the user
-//   4. Build a short contextSummary (plaintext, injected into next session)
-//   5. Seal the report and its context summary with the user's key (utils/vault.js)
-//   6. Save to WeeklyReport collection
-//   7. Send the HTML email via Resend
+//   1. Claim the (user, week) slot — the unique index lets concurrent jobs write once
+//   2. Read that week's messages, recent chapters and profile (opened with the vault)
+//   3. Write the letter in Dr. Aria's voice, plus a 2–3 sentence summary for next session
+//   4. Seal both with the user's key and mark the reflection ready
+//   5. Email a notice with a link to read it in the app — never the letter itself
 //
-// This function is called per-user and manages its own error handling.
-// A failure for one user must not crash the cron — errors are caught and logged.
+// A week without conversation is recorded as "empty": nothing written, nothing sent.
+// If generation fails the claim is released, so the next hourly run retries.
 
 const User                = require('../models/User');
 const Message             = require('../models/Message');
@@ -19,120 +16,106 @@ const ChapterSummary      = require('../models/ChapterSummary');
 const LongitudinalProfile = require('../models/LongitudinalProfile');
 const WeeklyReport        = require('../models/WeeklyReport');
 
-const { runCompression }  = require('./groq');      // reuse — it's just non-streaming text generation
-const { sendmail }        = require('../utils/mailsender');
-const { buildReportEmail } = require('../utils/reportEmailTemplate');
+const { runCompression }        = require('./groq');
+const { reportWindow }          = require('./reportSchedule');
+const { sendmail }              = require('../utils/mailsender');
+const { buildReportNoticeEmail } = require('../utils/reportEmailTemplate');
 const { vaultFor, openProfile } = require('../utils/vault');
+const { appUrl }                = require('../config/env');
+const { selectHelplines, formatHelpline, emergencyNumber } = require('./safety/helplines');
+
+const DUPLICATE_KEY = 11000;
+const MIN_LETTER_CHARS = 100;
+
+const summaryPrompt = (letter) =>
+    `In 2-3 sentences, summarise the most important themes of this person's week, based on this letter. Be concise. Do not include personally identifying details. Only produce the 2-3 sentences.
+
+Letter:
+${letter}`;
 
 
 /**
- * Generates and sends a weekly report for a single user.
- * Safe to call repeatedly — checks if a report for this week already exists.
- *
  * @param {string|ObjectId} userId
- * @returns {boolean} true if report was generated, false if skipped
+ * @param {{ weekOf: Date, from: Date, to: Date }} [window] — defaults to the latest scheduled week
+ * @returns {Promise<'ready'|'empty'|'exists'|'ineligible'>} throws if generation fails
  */
-const generateWeeklyReport = async (userId) => {
+const generateWeeklyReport = async (userId, window = reportWindow()) => {
+    const user = await User.findById(userId)
+        .select('name preferredName email reportOptIn encryptionMode encryptionKeyEncrypted')
+        .lean();
+    if (!user?.reportOptIn || user.encryptionMode !== 'A') return 'ineligible';
+
+    let claim;
     try {
-        // ── Determine week boundary ──────────────────────────────────────────────
-        const now       = new Date();
-        const weekStart = getMostRecentSunday(now);
+        claim = await WeeklyReport.create({ userId, weekOf: window.weekOf });
+    } catch (err) {
+        if (err?.code === DUPLICATE_KEY) return 'exists';
+        throw err;
+    }
 
-        // Already generated this week?
-        const existing = await WeeklyReport.findOne({ userId, weekOf: weekStart });
-        if (existing) return false;
-
-        // ── Fetch user ───────────────────────────────────────────────────────────
-        const user = await User.findById(userId).lean();
-        if (!user || !user.reportOptIn || user.encryptionMode !== 'A') return false;
-
+    try {
         const vault = vaultFor(user);
-
-        // ── Fetch data for the week ──────────────────────────────────────────────
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-        const [recentMessages, recentChapters, profile] = await Promise.all([
-            Message
-                .find({ userId, createdAt: { $gte: sevenDaysAgo } })
-                .sort({ createdAt: 1 })
-                .lean(),
-            ChapterSummary
-                .find({ userId })
-                .sort({ chapterNumber: -1 })
-                .limit(2)
-                .lean(),
+        const [messages, chapters, profile] = await Promise.all([
+            Message.find({ userId, createdAt: { $gte: window.from, $lt: window.to } }).sort({ createdAt: 1 }).lean(),
+            ChapterSummary.find({ userId }).sort({ chapterNumber: -1 }).limit(2).lean(),
             LongitudinalProfile.findOne({ userId }).lean()
         ]);
 
-        // Skip if no activity this week
-        if (recentMessages.length === 0) return false;
-
-        // ── Generate report ──────────────────────────────────────────────────────
-        const reportPrompt = buildReportPrompt(
-            user,
-            recentMessages.map(msg => ({ ...msg, content: vault.open(msg.content) })),
-            recentChapters.map(ch => ({ ...ch, summary: vault.open(ch.summary) })),
-            openProfile(vault, profile),
-            weekStart
-        );
-
-        const reportText = await runCompression(reportPrompt);  // plain text generation
-        if (!reportText || reportText.length < 100) return false;
-
-        // ── Build context summary (injected into Dr. Aria's next session) ──
-        const contextSummaryPrompt = `In 2-3 sentences, summarize what the most important themes were in this person's week of therapy, based on this report. Be clinical and concise. Do not include any personally identifying details. Only produce the 2-3 sentences — nothing else.\n\nReport:\n${reportText}`;
-        const contextSummary = await runCompression(contextSummaryPrompt);
-
-        // ── Build HTML and encrypt ───────────────────────────────────────────────
-        const htmlContent = buildReportEmail(
-            user.preferredName || user.name,
-            reportText,
-            weekStart
-        );
-
-        // ── Save WeeklyReport (both fields sealed with the user's key) ────────────
-        const reportDoc = await WeeklyReport.create({
-            userId,
-            weekOf:         weekStart,
-            reportContent:  vault.seal(htmlContent),
-            contextSummary: vault.seal(contextSummary?.trim() || null)
-        });
-
-        // ── Send email ───────────────────────────────────────────────────────────
-        if (user.email) {
-            try {
-                const emailData = await sendmail(
-                    user.email,
-                    `Your week with Dr. Aria — ${formatWeekLabel(weekStart)}`,
-                    htmlContent
-                );
-
-                await WeeklyReport.findByIdAndUpdate(reportDoc._id, {
-                    emailSent:        true,
-                    emailedAt:        new Date(),
-                    resendMessageId:  emailData?.id || null
-                });
-
-            } catch (emailErr) {
-                console.error(`[WeeklyReporter] Email failed for user ${userId}:`, emailErr.message);
-                // Report is saved — email failure is non-fatal
-            }
+        if (messages.length === 0) {
+            await WeeklyReport.updateOne({ _id: claim._id }, { status: 'empty' });
+            return 'empty';
         }
 
-        return true;
+        const letter = await runCompression(buildReportPrompt(
+            user,
+            messages.map(msg => ({ ...msg, content: vault.open(msg.content) })),
+            chapters.map(ch => ({ ...ch, summary: vault.open(ch.summary) })),
+            openProfile(vault, profile),
+            window.weekOf
+        ));
+        if (!letter || letter.length < MIN_LETTER_CHARS) throw new Error('the letter came back empty or too short');
 
+        const contextSummary = await runCompression(summaryPrompt(letter));
+
+        await WeeklyReport.updateOne({ _id: claim._id }, {
+            status:         'ready',
+            reportContent:  vault.seal(letter.trim()),
+            contextSummary: vault.seal(contextSummary?.trim() || null)
+        });
     } catch (err) {
-        console.error(`[WeeklyReporter] Error generating report for user ${userId}:`, err.message);
-        return false;
+        await WeeklyReport.deleteOne({ _id: claim._id }).catch(() => {});
+        throw err;
+    }
+
+    await sendNotice(user, claim);
+    return 'ready';
+};
+
+
+// The notice carries no reflection content: mental-health text stays out of inboxes.
+const sendNotice = async (user, report) => {
+    if (!user.email) return;
+    try {
+        const { subject, html } = buildReportNoticeEmail({
+            name:   user.preferredName || user.name,
+            weekOf: report.weekOf,
+            link:            `${appUrl()}/dashboard`,
+            supportLine:     formatHelpline(selectHelplines({ only24x7: true })[0]),
+            emergencyNumber: emergencyNumber()
+        });
+        const sent = await sendmail(user.email, subject, html);
+        await WeeklyReport.updateOne({ _id: report._id }, { emailSent: true, emailedAt: new Date(), resendMessageId: sent?.id || null });
+    } catch (err) {
+        console.error(`[WeeklyReporter] Notice email failed for user ${user._id}:`, err.message);
     }
 };
 
 
 // ── Report prompt builder ──────────────────────────────────────────────────────
 
-const buildReportPrompt = (user, messages, chapters, profile, weekStart) => {
+const buildReportPrompt = (user, messages, chapters, profile, weekOf) => {
     const userName    = user.preferredName || user.name || 'the person';
-    const weekLabel   = formatWeekLabel(weekStart);
+    const weekLabel   = formatWeekLabel(weekOf);
 
     const transcript = messages
         .map(m => `[${m.role === 'aria' ? 'Dr. Aria' : 'You'}]: ${m.content}`)
@@ -150,7 +133,7 @@ Known about this person:
         ? `\nPrevious context:\n${chapters.map(c => c.summary).join('\n\n')}`
         : '';
 
-    return `You are Dr. Aria, writing a weekly reflection for ${userName} about their therapy journey this past week (${weekLabel}).
+    return `You are Dr. Aria, writing a weekly reflection for ${userName} about their past week (${weekLabel}).
 
 Write in Dr. Aria's voice — warm, thoughtful, and personal. This is a letter to ${userName}, not a clinical report about them.
 
@@ -176,17 +159,6 @@ Write the weekly reflection letter now:`;
 
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-
-/**
- * Returns the most recent Sunday at midnight UTC.
- */
-const getMostRecentSunday = (date) => {
-    const d    = new Date(date);
-    const day  = d.getUTCDay();        // 0 = Sunday
-    d.setUTCDate(d.getUTCDate() - day);
-    d.setUTCHours(0, 0, 0, 0);
-    return d;
-};
 
 const formatWeekLabel = (weekStart) => {
     return weekStart.toLocaleDateString('en-IN', {

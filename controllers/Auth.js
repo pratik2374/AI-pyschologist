@@ -296,6 +296,13 @@ exports.updateProfile = async (req, res) => {
         }
 
         if (reportOptIn !== undefined) {
+            // Reflections are written from the stored conversation, which private mode doesn't keep.
+            if (reportOptIn === true) {
+                const current = await User.findById(userId).select('encryptionMode').lean();
+                if (current?.encryptionMode !== 'A') {
+                    return res.status(400).json({ success: false, message: "Weekly reflections aren't available in private mode" });
+                }
+            }
             updates.reportOptIn = Boolean(reportOptIn);
         }
 

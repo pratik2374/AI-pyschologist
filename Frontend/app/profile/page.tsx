@@ -105,6 +105,7 @@ export default function ProfileSettings() {
                   Your conversations are encrypted on our servers so Dr. Aria can remember you. You can move them to this browser
                   only, so our servers keep nothing you write.
                 </p>
+                <WeeklyReflectionsToggle />
                 <SwitchToPrivate />
               </div>
             )}
@@ -202,6 +203,43 @@ function LogoutRow() {
         {pending ? 'Logging out…' : 'Log out'}
       </button>
     </div>
+  );
+}
+
+function WeeklyReflectionsToggle() {
+  const { user, refreshUser } = useCurrentUser();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  const toggle = async (reportOptIn: boolean) => {
+    setPending(true);
+    setError('');
+    try {
+      await updateProfile({ reportOptIn });
+      await refreshUser();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <label className="flex items-start gap-3 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={Boolean(user.reportOptIn)}
+        onChange={(e) => toggle(e.target.checked)}
+        disabled={pending}
+        className="mt-1 accent-[#5C7060]"
+      />
+      <span>
+        <span className="block font-serif text-base text-[#3A423C]">Weekly reflection</span>
+        Every Sunday morning Dr. Aria writes you a short letter about your week, which you read on the Reflections page. We
+        email you only a notice that it&apos;s ready — never the letter itself.
+        {error && <span role="alert" className="block text-[#A05050] mt-1">{error}</span>}
+      </span>
+    </label>
   );
 }
 

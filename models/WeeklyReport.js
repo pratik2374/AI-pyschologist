@@ -1,63 +1,53 @@
 const mongoose = require("mongoose");
 
-// Generated every Sunday for opted-in (Mode A) users.
-// A clinical-style summary of the past 7 days, written in Dr. Aria's voice.
-// Emailed via Resend, also injected into Dr. Aria's context at the start of the next session.
+// A weekly reflection: a short letter in Dr. Aria's voice about the user's week, for
+// opted-in Mode A users (ai/weeklyReporter.js, schedule in ai/reportSchedule.js).
+// The letter is read in the app; the email only says it is ready.
+//
+// One document per user per week (unique index). It is created first as a claim
+// (status "generating"), so concurrent jobs on several servers never write twice.
 
 const weeklyReportSchema = new mongoose.Schema(
     {
-        // ─── Ownership ─────────────────────────────────────────────────────────
         userId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
             required: true
         },
 
-        // The Sunday that starts this report's week
-        // Used for deduplication — one report per user per week
+        // The scheduled run's date (Sunday, 00:00 UTC); see ai/reportSchedule.js
         weekOf: {
             type: Date,
             required: true
         },
 
-        // ─── Content ───────────────────────────────────────────────────────────
-        // The full HTML report content — encrypted for Mode A users
-        reportContent: {
+        // generating → ready (letter written) or empty (no conversation that week)
+        status: {
             type: String,
-            required: true
+            enum: ["generating", "ready", "empty"],
+            default: "generating"
         },
 
-        // A short summary (2–3 sentences) used for context injection into Dr. Aria's
-        // system prompt at the start of the next session. Sealed with the user's key.
+        // The letter, plain text, sealed with the user's key (utils/vault.js)
+        reportContent: {
+            type: String,
+            default: null
+        },
+
+        // 2–3 sentences injected into Dr. Aria's context next session; sealed
         contextSummary: {
             type: String,
             default: null
         },
 
-        // ─── Delivery ──────────────────────────────────────────────────────────
-        emailSent: {
-            type: Boolean,
-            default: false
-        },
-
-        emailedAt: {
-            type: Date,
-            default: null
-        },
-
-        // Resend message ID for delivery tracking
-        resendMessageId: {
-            type: String,
-            default: null
-        }
+        // ─── Notice email (contains no reflection content) ─────────────────────
+        emailSent:       { type: Boolean, default: false },
+        emailedAt:       { type: Date, default: null },
+        resendMessageId: { type: String, default: null }
     },
     { timestamps: true }
 );
 
-// ─── Indexes ───────────────────────────────────────────────────────────────────
-weeklyReportSchema.index({ userId: 1, weekOf: -1 });
-
-// Unique constraint: one report per user per week
 weeklyReportSchema.index({ userId: 1, weekOf: 1 }, { unique: true });
 
 module.exports = mongoose.model("WeeklyReport", weeklyReportSchema, "weekly_reports");

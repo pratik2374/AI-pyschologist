@@ -82,10 +82,11 @@ const buildContext = async (userId, { deviceChapters = [] } = {}) => {
             .lean()
             .then(msgs => msgs.reverse()),  // restore chronological order
 
-        // 5. Latest weekly report — contextSummary only (plaintext, safe to inject)
+        // 5. Latest weekly reflection — its sealed context summary only
         WeeklyReport
-            .findOne({ userId })
+            .findOne({ userId, status: 'ready' })
             .sort({ weekOf: -1 })
+            .select('contextSummary')
             .lean(),
 
         // 6. Recent crisis risk (flags within the risk window), or null

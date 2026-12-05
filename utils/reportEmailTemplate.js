@@ -1,102 +1,35 @@
-// Weekly Report Email Template
-// Clean, readable HTML — designed for both desktop and mobile email clients.
-// Dr. Aria's brand: warm, minimal, no clinical coldness.
+// Weekly reflection notice email. Deliberately contains none of the reflection: the
+// letter is about the user's mental health and inboxes are often shared or synced, so
+// it is read only inside the app (docs/design/2026-12-05-encryption-and-crisis-remediation.md).
+
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[ch]));
 
 /**
- * Builds the full HTML email for a weekly report.
- *
- * @param {string} name       — user's preferred name
- * @param {string} reportText — the plaintext letter from Dr. Aria
- * @param {Date}   weekOf     — the Sunday this report covers
- * @returns {string} HTML string ready to pass to Resend
+ * @param {{ name: string, weekOf: Date, link: string, supportLine: string, emergencyNumber: string }} input
+ * @returns {{ subject: string, html: string }}
  */
-const buildReportEmail = (name, reportText, weekOf) => {
-    const weekLabel = weekOf.toLocaleDateString('en-IN', {
-        day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
-    });
+const buildReportNoticeEmail = ({ name, weekOf, link, supportLine, emergencyNumber }) => {
+    const weekLabel = weekOf.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-    // Convert plain text paragraphs to <p> tags
-    const bodyHtml = reportText
-        .split(/\n\n+/)
-        .map(para => para.trim())
-        .filter(para => para.length > 0)
-        .map(para => `<p style="margin:0 0 18px 0;line-height:1.7">${escapeHtml(para)}</p>`)
-        .join('\n');
-
-    return `<!DOCTYPE html>
+    return {
+        subject: 'Your weekly reflection from Dr. Aria is ready',
+        html: `<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>Your week with Dr. Aria</title>
-</head>
-<body style="margin:0;padding:0;background:#f5f5f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
-
-  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f5f0;padding:40px 0;">
-    <tr>
-      <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" border="0"
-               style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-
-          <!-- Header -->
-          <tr>
-            <td style="background:#1a1a2e;padding:32px 40px 28px;">
-              <p style="margin:0;font-size:13px;color:#8888aa;letter-spacing:0.08em;text-transform:uppercase">Dr. Aria</p>
-              <h1 style="margin:8px 0 0;font-size:22px;font-weight:600;color:#ffffff;line-height:1.3">
-                Your week in reflection
-              </h1>
-              <p style="margin:6px 0 0;font-size:14px;color:#8888aa">Week of ${escapeHtml(weekLabel)}</p>
-            </td>
-          </tr>
-
-          <!-- Body -->
-          <tr>
-            <td style="padding:36px 40px 28px;color:#2d2d2d;font-size:16px;">
-              ${bodyHtml}
-            </td>
-          </tr>
-
-          <!-- Divider -->
-          <tr>
-            <td style="padding:0 40px">
-              <hr style="border:none;border-top:1px solid #ebebeb;margin:0"/>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="padding:24px 40px 32px;">
-              <p style="margin:0;font-size:13px;color:#888;line-height:1.6">
-                This reflection was written just for you by Dr. Aria.<br/>
-                Your conversations are encrypted and private.
-              </p>
-              <p style="margin:16px 0 0;font-size:12px;color:#aaa">
-                You're receiving this because you opted in to weekly reflections.<br/>
-                To unsubscribe, update your preferences in the app.
-              </p>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
+<body style="margin:0;padding:40px 16px;background:#f7f5f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#2c332e">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;padding:32px">
+    <p style="margin:0 0 16px;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#8a9386">Dr. Aria · week of ${escapeHtml(weekLabel)}</p>
+    <p style="margin:0 0 16px;font-size:16px;line-height:1.6">Hi ${escapeHtml(name)}, your weekly reflection is ready.</p>
+    <p style="margin:0 0 24px;font-size:16px;line-height:1.6">To keep it private, we don't put it in email. You can read it in the app:</p>
+    <p style="margin:0 0 28px"><a href="${escapeHtml(link)}" style="display:inline-block;background:#3a423c;color:#f7f5f0;text-decoration:none;padding:12px 22px;border-radius:999px;font-size:15px">Read your reflection</a></p>
+    <p style="margin:0;font-size:12px;line-height:1.6;color:#8a9386">You get this because you turned on weekly reflections. You can turn them off on your profile at any time.
+      Dr. Aria is an AI companion, not a doctor or therapist. If you need help now: ${escapeHtml(supportLine)}, or ${escapeHtml(emergencyNumber)} in an emergency.</p>
+  </div>
 </body>
-</html>`;
+</html>`
+    };
 };
 
-
-// ── Helper ─────────────────────────────────────────────────────────────────────
-
-const escapeHtml = (str) => {
-    return String(str)
-        .replace(/&/g,  '&amp;')
-        .replace(/</g,  '&lt;')
-        .replace(/>/g,  '&gt;')
-        .replace(/"/g,  '&quot;')
-        .replace(/'/g,  '&#39;');
-};
-
-
-module.exports = { buildReportEmail };
+module.exports = { buildReportNoticeEmail };
