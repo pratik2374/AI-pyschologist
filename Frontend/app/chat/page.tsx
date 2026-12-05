@@ -6,11 +6,13 @@ import { useChat } from '@/hooks/useChat';
 import MessageBubble from '@/components/ui/MessageBubble';
 import TypingIndicator from '@/components/ui/TypingIndicator';
 import SoftCrisisBanner from '@/components/SoftCrisisBanner';
+import { useAiReminder } from '@/hooks/useAiReminder';
 
 
 export default function TherapyRoom() {
   const { messages, input, setInput, isTyping, safety, dismissSafety, sendMessage, fetchHistory } = useChat();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const aiReminder = useAiReminder();
 
   // Fetch history on mount
   useEffect(() => {
@@ -47,10 +49,21 @@ export default function TherapyRoom() {
           ← Back
         </button>
         <span className="text-xs uppercase tracking-[0.3em] text-[#8A9386] flex items-center gap-3">
-          <Leaf className="w-3 h-3 opacity-50" /> Aria is present
+          <Leaf className="w-3 h-3 opacity-50" /> Dr. Aria · AI companion
         </span>
         <div className="w-12"></div> {/* Spacer to keep header centered */}
       </div>
+
+      {aiReminder.due && (
+        <div role="status" className="sticky top-24 z-20 mx-auto w-full max-w-3xl px-6">
+          <div className="flex items-center justify-between gap-4 rounded-full bg-white/70 backdrop-blur-md border border-white/60 px-5 py-2 text-xs text-[#6B7567]">
+            <span>A reminder: you&apos;re talking with Dr. Aria, an AI, not a person. It might be a good moment for a short break.</span>
+            <button type="button" onClick={aiReminder.dismiss} className="uppercase tracking-widest text-[#5C7060] hover:text-[#3A423C]">
+              Okay
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Chat Area - Manuscript format */}
       <div className="flex-1 w-full overflow-y-auto custom-scrollbar">
