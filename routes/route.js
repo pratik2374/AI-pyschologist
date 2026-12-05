@@ -10,7 +10,8 @@ const {
     viewProfile,
     updateEmergencyContact,
     getEmergencyContact,
-    deleteAccount
+    deleteAccount,
+    switchToPrivate
 } = require("../controllers/privacy");
 const { helplines, notifyContact, safetyReport } = require("../controllers/safety");
 
@@ -76,6 +77,7 @@ route.get("/privacy/profile",                  AuthN, isVisitor, viewProfile);
 route.get("/privacy/emergency-contact",        AuthN, isVisitor, getEmergencyContact);
 route.put("/privacy/emergency-contact",        AuthN, isVisitor, updateEmergencyContact);
 route.delete("/privacy/account",               AuthN, isVisitor, deleteAccount);
+route.post("/privacy/switch-to-private",       AuthN, isVisitor, switchToPrivate);
 
 // ─── Safety ────────────────────────────────────────────────────────────────────
 route.get("/safety/helplines",                                    helplines);   // public

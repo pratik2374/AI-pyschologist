@@ -19,14 +19,16 @@ const RESPONSES = {
     sent:             [200, "We've let them know."],
     already_notified: [200, 'They were already sent a message today.'],
     no_active_crisis: [409, 'This option is only available during a difficult moment in the chat.'],
-    unavailable:      [400, 'Trusted contacts are not available in private mode.'],
     no_consent:       [400, 'Turn on "Let Aria offer this" for your trusted person on your profile first.'],
     no_email:         [400, 'Your trusted contact has no email saved. You can call them instead.']
 };
 
 exports.notifyContact = async (req, res) => {
     try {
-        const status = await notifyTrustedContact(req.decoded.userid);
+        const status = await notifyTrustedContact(req.decoded.userid, {
+            deviceContact: req.body?.contact,      // Mode B only; never stored
+            deviceConsent: req.body?.consent === true
+        });
         const [code, message] = RESPONSES[status];
         return res.status(code).json({ success: code === 200, status, message });
     } catch (err) {

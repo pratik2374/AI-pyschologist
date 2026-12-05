@@ -165,6 +165,63 @@ exports.getEmergencyContact = async (req, res) => {
 // ── Delete Account — Cascade ───────────────────────────────────────────────────
 
 /**
+ * POST /privacy/switch-to-private
+ * Body: { confirmSwitch: true }
+ *
+ * Moves a Mode A account to private mode (device-only). The client first downloads the
+ * full history (GET /chat/history) and keeps it on the device. This then deletes every
+ * server copy of the conversation and what was derived from it, reduces crisis flags to
+ * level, signal type and time, and only then switches the mode and discards the key.
+ * Irreversible; private mode cannot be switched back.
+ */
+exports.switchToPrivate = async (req, res) => {
+    try {
+        const userId = req.decoded?.userid;
+
+        if (req.body?.confirmSwitch !== true) {
+            return res.status(400).json({ success: false, message: 'Switching requires confirmSwitch: true. It cannot be undone.' });
+        }
+
+        const user = await User.findById(userId).select('encryptionMode').lean();
+        if (user?.encryptionMode !== 'A') {
+            return res.status(409).json({ success: false, message: 'This account is already in private mode.' });
+        }
+
+        const results = await Promise.allSettled([
+            Message.deleteMany({ userId }),
+            ChapterSummary.deleteMany({ userId }),
+            Observation.deleteMany({ userId }),
+            LongitudinalProfile.deleteOne({ userId }),
+            WeeklyReport.deleteMany({ userId }),
+            CrisisFlag.updateMany({ userId }, { $set: { context: null, messageId: null } })
+        ]);
+
+        if (results.some(r => r.status === 'rejected')) {
+            console.error('[SwitchToPrivate] Purge incomplete for user', userId);
+            return res.status(500).json({ success: false, message: 'Could not finish removing your data from our servers. Nothing was switched; please try again.' });
+        }
+
+        await User.updateOne({ _id: userId }, {
+            $set: {
+                encryptionMode:                 'B',
+                encryptionKeyEncrypted:         null,
+                emergencyContactEncrypted:      null,
+                emergencyContactConsentAt:      null,
+                emergencyContactConsentVersion: null,
+                reportOptIn:                    false
+            }
+        });
+
+        return res.status(200).json({ success: true, message: 'Private mode is on. Your conversations now live only on this device.' });
+
+    } catch (err) {
+        console.error('[SwitchToPrivate] Error:', err.message);
+        return res.status(500).json({ success: false, message: 'Error switching to private mode' });
+    }
+};
+
+
+/**
  * DELETE /privacy/account
  * Body: { confirmDelete: true }   — explicit acknowledgment required
  *

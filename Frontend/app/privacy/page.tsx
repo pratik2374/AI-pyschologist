@@ -33,8 +33,14 @@ export default function PrivacyPage() {
           <li>
             Private mode: your conversations are encrypted with a key that never leaves your browser and are stored only on that
             device. Our servers keep no message content and no profile — only a risk level, signal type and time when a message
-            suggests you may be at risk. Dr. Aria still sees each message while writing its reply. Clearing your browser&apos;s
-            data erases your private history.
+            suggests you may be at risk. Dr. Aria still sees each message while writing its reply. Your trusted person is kept
+            in your browser too, and is sent to us only for the one message if you tap &ldquo;Let them know&rdquo;. Clearing
+            your browser&apos;s data erases your private history unless you download an encrypted backup, which is protected by a
+            password only you know.
+          </li>
+          <li>
+            Switching from continuous-thread to private mode copies your history to your browser, then permanently deletes our
+            copies, the insights derived from them and your key.
           </li>
         </ul>
       </section>

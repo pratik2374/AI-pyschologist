@@ -76,6 +76,8 @@ export type SafetyAlert = {
   display: 'chip' | 'banner';
   helplines: Helpline[];
   trustedContact: { name: string | null; phone: string | null; canEmail: boolean } | null;
+  // Private mode: filled on the device from its own store, sent only with "Let them know".
+  deviceContact?: { name: string; email: string };
 };
 
 export type SignupDetails = {
@@ -124,8 +126,15 @@ export const deleteAccount = () => apiFetch('/privacy/account', withJson('DELETE
 
 export const getPrivacyProfile = () => apiFetch<PrivacyProfile>('/privacy/profile');
 
-export const notifyTrustedContact = () =>
-  apiFetch<{ status: string; message: string }>('/safety/notify-contact', { method: 'POST' });
+// Private mode sends the device-held contact with the tap; the server never stores it.
+export const notifyTrustedContact = (deviceContact?: { name: string; email: string }) =>
+  apiFetch<{ status: string; message: string }>(
+    '/safety/notify-contact',
+    withJson('POST', deviceContact ? { contact: deviceContact, consent: true } : {})
+  );
+
+export const switchToPrivate = () =>
+  apiFetch<{ message: string }>('/privacy/switch-to-private', withJson('POST', { confirmSwitch: true }));
 
 // Private mode: the server summarises device-held messages and stores nothing.
 export const summarizeChapter = (messages: { role: string; content: string }[], chapterNumber: number) =>

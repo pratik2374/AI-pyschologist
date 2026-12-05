@@ -74,6 +74,19 @@ export function useChat() {
     }
   };
 
+  // Private mode: the server cannot know the trusted person, so the banner uses the
+  // device's own (consented) contact; it is sent only if the user taps "Let them know".
+  const withDeviceContact = (alert: SafetyAlert): SafetyAlert => {
+    const stored = privateRef.current;
+    if (!isPrivate || alert.display !== 'banner' || !stored?.contact || !stored.contactConsent) return alert;
+    const { name, phone, email } = stored.contact;
+    return {
+      ...alert,
+      trustedContact: { name: name || null, phone: phone || null, canEmail: Boolean(email) },
+      deviceContact: email ? { name, email } : undefined,
+    };
+  };
+
   const rememberPrivateTurn = async (turn: Message[]) => {
     const base = privateRef.current ?? emptyPrivateData();
     const next = { ...base, messages: [...base.messages, ...turn.map(({ id, role, content }) => ({ id, role, content }))] };
@@ -144,7 +157,7 @@ export function useChat() {
                 setMessages(prev => [opener!, ...prev]);
               }
             } else if (data.type === 'safety') {
-              setSafety(data);
+              setSafety(withDeviceContact(data));
             } else if (data.type === 'error') {
               showError(data.message || UNAVAILABLE);
             }

@@ -278,7 +278,7 @@ exports.me = async (req, res) => {
 exports.updateProfile = async (req, res) => {
     try {
         const userId = req.decoded?.userid;
-        const { preferredName, age, city, reportOptIn, encryptionMode } = req.body;
+        const { preferredName, age, city, reportOptIn } = req.body;
 
         const updates = {};
 
@@ -299,14 +299,7 @@ exports.updateProfile = async (req, res) => {
             updates.reportOptIn = Boolean(reportOptIn);
         }
 
-        // Encryption mode: A→B only
-        if (encryptionMode === 'B') {
-            const current = await User.findById(userId).select('encryptionMode').lean();
-            if (current?.encryptionMode === 'A') {
-                updates.encryptionMode         = 'B';
-                updates.encryptionKeyEncrypted = null;  // server discards the key — point of no return
-            }
-        }
+        // Switching to private mode is POST /privacy/switch-to-private (it must purge server copies).
 
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({ success: false, message: "No valid fields to update" });

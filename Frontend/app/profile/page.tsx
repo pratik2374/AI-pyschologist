@@ -5,7 +5,36 @@ import { useRouter } from 'next/navigation';
 import { Shield, AlertCircle } from 'lucide-react';
 import { useCurrentUser } from '@/components/AuthGuard';
 import EraseDataDialog from '@/components/EraseDataDialog';
+import { PrivateBackup, SwitchToPrivate } from '@/components/PrivateModeTools';
 import { errorMessage, getEmergencyContact, logout, updateEmergencyContact, updateProfile } from '@/lib/api';
+import type { TrustedContact } from '@/lib/privateMemory';
+import { loadPrivate, savePrivate } from '@/lib/privateStore';
+
+// Where the trusted person is kept: sealed on the server (continuous thread) or only
+// in this browser (private mode). One form, two stores.
+type ContactSource = {
+  load: () => Promise<{ contact: TrustedContact | null; consent: boolean }>;
+  save: (contact: TrustedContact, consent: boolean) => Promise<unknown>;
+};
+
+const serverContacts: ContactSource = {
+  load: async () => {
+    const { contact, consent } = await getEmergencyContact();
+    return { contact: contact && { name: contact.name ?? '', phone: contact.phone ?? '', email: contact.email ?? '' }, consent };
+  },
+  save: (contact, consent) => updateEmergencyContact({ ...contact, consent }),
+};
+
+const deviceContacts = (userId: string): ContactSource => ({
+  load: async () => {
+    const data = await loadPrivate(userId);
+    return { contact: data.contact, consent: data.contactConsent };
+  },
+  save: async (contact, consent) => {
+    const data = await loadPrivate(userId);
+    await savePrivate(userId, { ...data, contact, contactConsent: consent });
+  },
+});
 
 const saveButtonClass =
   'text-xs tracking-widest uppercase text-[#5C7060] hover:text-[#3A423C] transition-colors border-b border-[#5C7060]/30 pb-1 disabled:opacity-50';
@@ -60,15 +89,25 @@ export default function ProfileSettings() {
             <div className="bg-white/30 backdrop-blur-md p-8 rounded-[2rem] border border-white/50">
               <p className="text-sm text-[#8A9386] mb-6 leading-relaxed">
                 A trusted person we can reach out to if you ever feel overwhelmed and need an external anchor.
+                {user.encryptionMode === 'B' && ' In private mode they are kept only in this browser.'}
               </p>
-              {user.encryptionMode === 'A' ? (
-                <EmergencyContactForm />
-              ) : (
-                <p className="font-serif text-lg text-[#3A423C]">
-                  Safety contacts aren&apos;t available in private mode yet.
-                </p>
-              )}
+              <EmergencyContactForm source={user.encryptionMode === 'B' ? deviceContacts(user._id) : serverContacts} />
             </div>
+          </section>
+
+          <section className="space-y-6">
+            <h2 className="text-xs uppercase tracking-[0.2em] text-[#8A9386] border-b border-[#D5D0C5]/40 pb-3">Privacy</h2>
+            {user.encryptionMode === 'B' ? (
+              <PrivateBackup />
+            ) : (
+              <div className="space-y-4 text-sm text-[#6B7567] leading-relaxed">
+                <p>
+                  Your conversations are encrypted on our servers so Dr. Aria can remember you. You can move them to this browser
+                  only, so our servers keep nothing you write.
+                </p>
+                <SwitchToPrivate />
+              </div>
+            )}
           </section>
 
           <LogoutRow />
@@ -166,21 +205,23 @@ function LogoutRow() {
   );
 }
 
-function EmergencyContactForm() {
-  const [contact, setContact] = useState({ name: '', phone: '', email: '' });
+function EmergencyContactForm({ source }: { source: ContactSource }) {
+  const [contact, setContact] = useState<TrustedContact>({ name: '', phone: '', email: '' });
   const [consent, setConsent] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const { save, pending, message } = useSave(() => updateEmergencyContact({ ...contact, consent }));
+  const { save, pending, message } = useSave(() => source.save(contact, consent));
 
   useEffect(() => {
-    getEmergencyContact()
+    source.load()
       .then(({ contact, consent }) => {
-        if (contact) setContact({ name: contact.name ?? '', phone: contact.phone ?? '', email: contact.email ?? '' });
+        if (contact) setContact(contact);
         setConsent(consent);
         setLoaded(true);
       })
       .catch((err) => setLoadError(errorMessage(err, 'Your safety contact could not be loaded.')));
+    // The source is chosen once per account mode; reloading on every render is not wanted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (loadError) return <p role="alert" className="text-sm text-[#A05050]">{loadError}</p>;

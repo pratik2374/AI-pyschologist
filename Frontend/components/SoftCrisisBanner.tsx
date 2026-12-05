@@ -62,7 +62,7 @@ function ImminentBanner({ alert, onDismiss }: { alert: SafetyAlert; onDismiss: (
   const letThemKnow = async () => {
     setSending(true);
     try {
-      const { message } = await notifyTrustedContact();
+      const { message } = await notifyTrustedContact(alert.deviceContact);
       setContactMessage(message);
       setSent(true);
     } catch (err) {

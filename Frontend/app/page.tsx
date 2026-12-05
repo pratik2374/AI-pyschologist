@@ -215,7 +215,7 @@ export default function OnboardingScreen() {
                   </div>
                 </div>
                 <p className="text-[#6B7567] text-sm leading-relaxed pr-4">
-                  Encrypted and kept only in this browser. Our servers keep nothing you write, though I still read each message to reply. Clearing this browser&apos;s data erases your history.
+                  Encrypted and kept only in this browser. Our servers keep nothing you write, though I still read each message to reply. Clearing this browser&apos;s data erases your history unless you download an encrypted backup.
                 </p>
               </div>
             </div>

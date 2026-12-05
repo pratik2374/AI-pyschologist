@@ -2,6 +2,10 @@
 // during an active imminent-risk (level 4) episode, only if they consented when saving
 // the contact, and at most once per 24 h. Never automatic: Dr. Aria has no human
 // reviewer to make that call (docs/research/crisis-response.md §3.9).
+//
+// Mode A: the contact and consent are stored (sealed) on the server.
+// Mode B: they live on the device; the tap sends the contact for this one email and the
+// server never stores it.
 
 const CrisisFlag = require('../../models/CrisisFlag');
 const User       = require('../../models/User');
@@ -21,10 +25,21 @@ const trustedContactSummary = (user) => {
     return { name: contact.name, phone: contact.phone, canEmail: Boolean(contact.email) };
 };
 
+/** Mode B: the contact the device sends with the tap, sanitised; null if unusable. */
+const fromDevice = (deviceContact) => {
+    const email = typeof deviceContact?.email === 'string' ? deviceContact.email.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    const name = typeof deviceContact.name === 'string' ? deviceContact.name.trim().slice(0, 80) : '';
+    return { email, name: name || null };
+};
+
 /**
- * @returns {Promise<'sent'|'already_notified'|'no_active_crisis'|'unavailable'|'no_consent'|'no_email'>}
+ * @param {string} userId
+ * @param {{ deviceContact?: {name?: string, email: string}, deviceConsent?: boolean, now?: number }} [options]
+ *   deviceContact / deviceConsent — Mode B only, sent with the user's tap
+ * @returns {Promise<'sent'|'already_notified'|'no_active_crisis'|'no_consent'|'no_email'>}
  */
-const notifyTrustedContact = async (userId, now = Date.now()) => {
+const notifyTrustedContact = async (userId, { deviceContact, deviceConsent = false, now = Date.now() } = {}) => {
     const [flag, notifiedRecently, user] = await Promise.all([
         CrisisFlag.findOne({ userId, level: 4, createdAt: { $gte: new Date(now - EPISODE_WINDOW_MS) } })
             .sort({ createdAt: -1 }).select('_id').lean(),
@@ -35,10 +50,11 @@ const notifyTrustedContact = async (userId, now = Date.now()) => {
 
     if (!flag) return 'no_active_crisis';
     if (notifiedRecently) return 'already_notified';
-    if (user?.encryptionMode !== 'A') return 'unavailable';
-    if (!user.emergencyContactConsentAt) return 'no_consent';
 
-    const contact = readEmergencyContact(user);
+    const isPrivate = user?.encryptionMode === 'B';
+    if (!(isPrivate ? deviceConsent === true : Boolean(user?.emergencyContactConsentAt))) return 'no_consent';
+
+    const contact = isPrivate ? fromDevice(deviceContact) : readEmergencyContact(user);
     if (!contact?.email) return 'no_email';
 
     // Claim atomically so a double tap cannot send twice.
