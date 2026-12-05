@@ -7,10 +7,9 @@ export default function Navigation() {
   const pathname = usePathname();
   const router = useRouter();
 
-  // Do not show navigation on public pages or inside the chat room
-  if (['/login', '/signup', '/verify-otp', '/', '/chat', '/forgot-password'].includes(pathname) || pathname.startsWith('/reset-password')) {
-    return null;
-  }
+  // Only the signed-in reflection and profile pages carry the tab bar; the chat room and
+  // every public page (sign-up, login, reset, terms, privacy, safety) stay uncluttered.
+  if (!['/dashboard', '/profile'].includes(pathname)) return null;
 
   const loggedInNavItems = [
     { id: '/chat', icon: Feather, label: 'Room' },

@@ -1,0 +1,76 @@
+import type { Metadata } from 'next';
+import LegalPage from '@/components/LegalPage';
+
+export const metadata: Metadata = { title: 'Privacy · Dr. Aria' };
+
+// Keep this page true to what the code does at every commit; update it in the same
+// change that alters data handling, and bump CONSENT_VERSION (utils/eligibility.js).
+export default function PrivacyPage() {
+  return (
+    <LegalPage title="Privacy notice" updated="5 December 2026">
+      <section>
+        <h2>What we collect</h2>
+        <ul>
+          <li>Account details: your name, email, a hashed password and your age at sign-up (not your date of birth).</li>
+          <li>Your conversations with Dr. Aria.</li>
+          <li>
+            Insights derived from them so Dr. Aria can remember you: recurring themes, a mood score, a short profile, and safety
+            records (a risk level and time) when a message suggests you may be at risk.
+          </li>
+          <li>Optionally, a trusted person&apos;s name, phone and email, if you add one.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>How it is protected</h2>
+        <ul>
+          <li>
+            Continuous-thread mode: your messages, conversation summaries, weekly reports and trusted person are encrypted at
+            rest with a key unique to you (AES-256-GCM). Our server can decrypt them to remember you and write your reports.
+          </li>
+          <li>Derived insights and safety records are stored on our servers and are being moved to encrypted storage.</li>
+          <li>
+            Private mode: this mode is being rebuilt so that your conversations are kept only on your device. Until that ships,
+            messages you send in private mode are stored on our servers without encryption.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Who processes it</h2>
+        <ul>
+          <li>
+            OpenAI writes Dr. Aria&apos;s replies, so each message and recent context is sent to OpenAI&apos;s API. OpenAI does not
+            train on API data and keeps it for up to 30 days for abuse monitoring.
+          </li>
+          <li>MongoDB Atlas stores our database; Resend delivers our emails.</li>
+          <li>We never sell your data or use it for advertising.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Safety</h2>
+        <p>
+          Every message is checked for signs that you may be at risk, so Dr. Aria can respond carefully. We record only the risk
+          level and time. We never contact anyone on your behalf unless you tap &ldquo;Let them know&rdquo; in that moment, and
+          only if you agreed to that option when adding a trusted person.
+        </p>
+      </section>
+
+      <section>
+        <h2>Your rights</h2>
+        <ul>
+          <li>See what Dr. Aria has inferred about you on the Reflections page.</li>
+          <li>Correct your details on your profile.</li>
+          <li>Withdraw consent and erase everything with &ldquo;Erase my data&rdquo;; deletion is immediate and permanent.</li>
+          <li>Questions or complaints: reply to any email we have sent you.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Keeping data</h2>
+        <p>We keep your data until you erase it or delete your account.</p>
+      </section>
+    </LegalPage>
+  );
+}

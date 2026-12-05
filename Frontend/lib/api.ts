@@ -84,6 +84,8 @@ export type SignupDetails = {
   email: string;
   password: string;
   otp: string;
+  dateOfBirth: string;
+  consents: { healthData: boolean; terms: boolean };
   encryptionMode: EncryptionMode;
 };
 

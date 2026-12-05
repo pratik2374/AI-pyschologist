@@ -6,6 +6,8 @@ const otpGenerator = require("otp-generator");
 const { sendmail } = require("../utils/mailsender");
 const { generateUserKey, encryptUserKey, isMasterKeyConfigured } = require("../utils/encryption");
 const { verifySession } = require("../middlewares/auth");
+const { ageOn, hasRequiredConsents, MIN_AGE, CONSENT_VERSION } = require("../utils/eligibility");
+const { selectHelplines, formatHelpline } = require("../ai/safety/helplines");
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const JWT_EXPIRY     = "7d";
@@ -69,6 +71,8 @@ exports.signup = async (req, res) => {
             email: rawEmail,
             password,
             otp,
+            dateOfBirth,     // YYYY-MM-DD — checked for 18+, never stored
+            consents,        // { healthData: true, terms: true } — two separate, explicit consents
             encryptionMode   // Optional — defaults to 'A'. User may choose 'B' at signup.
         } = req.body;
 
@@ -79,6 +83,25 @@ exports.signup = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "name, email, password, and otp are required"
+            });
+        }
+
+        const age = ageOn(dateOfBirth);
+        if (age === null) {
+            return res.status(400).json({ success: false, message: "Please enter a valid date of birth" });
+        }
+        if (age < MIN_AGE) {
+            return res.status(403).json({
+                success: false,
+                code: "UNDER_AGE",
+                message: `Dr. Aria is only for adults aged ${MIN_AGE} and over. If you'd like to talk to someone now, ${formatHelpline(selectHelplines({ only24x7: true })[0])} is free and confidential.`
+            });
+        }
+
+        if (!hasRequiredConsents(consents)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please agree to how your data is used and to the terms to continue"
             });
         }
 
@@ -133,8 +156,13 @@ exports.signup = async (req, res) => {
             email,
             password:      hashedPassword,
             role:          'Visitor',
+            age,
             encryptionMode: mode,
-            encryptionKeyEncrypted
+            encryptionKeyEncrypted,
+            adultConfirmedAt:        new Date(),
+            healthDataConsentAt:     new Date(),
+            termsAcceptedAt:         new Date(),
+            consentVersion:          CONSENT_VERSION
         });
 
         // ── Delete used OTP ────────────────────────────────────────────────────
@@ -260,7 +288,7 @@ exports.updateProfile = async (req, res) => {
 
         if (age !== undefined) {
             const n = parseInt(age, 10);
-            if (!isNaN(n) && n >= 13 && n <= 120) updates.age = n;
+            if (!isNaN(n) && n >= MIN_AGE && n <= 120) updates.age = n;
         }
 
         if (city !== undefined) {

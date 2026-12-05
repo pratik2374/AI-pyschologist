@@ -15,9 +15,17 @@ const userSchema = new mongoose.Schema(
             trim: true
         },
 
+        // Age at signup (18+ enforced; the date of birth itself is never stored).
         age: {
-            type: Number
+            type: Number,
+            min: 18
         },
+
+        // ─── Eligibility & consent (DPDP §6; utils/eligibility.js) ──────────────
+        adultConfirmedAt:    { type: Date, default: null },
+        healthDataConsentAt: { type: Date, default: null },
+        termsAcceptedAt:     { type: Date, default: null },
+        consentVersion:      { type: String, default: null },
 
         city: {
             type: String,

@@ -1,9 +1,21 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Wind, EyeOff, Feather } from 'lucide-react';
 import { errorMessage, requestOtp, signup, type EncryptionMode } from '@/lib/api';
+
+const MIN_AGE = 18;
+
+// Mirrors the server rule (utils/eligibility.js) so under-18s learn before the OTP step.
+const isAdult = (dateOfBirth: string) => {
+  const dob = new Date(`${dateOfBirth}T00:00:00Z`);
+  if (Number.isNaN(dob.getTime())) return false;
+  const adultFrom = new Date(dob);
+  adultFrom.setUTCFullYear(dob.getUTCFullYear() + MIN_AGE);
+  return adultFrom.getTime() <= Date.now();
+};
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -13,9 +25,11 @@ export default function OnboardingScreen() {
     preferredName: '',
     email: '',
     password: '',
+    dateOfBirth: '',
     encryptionMode: 'A' as EncryptionMode,
     otp: ''
   });
+  const [consents, setConsents] = useState({ healthData: false, terms: false });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -58,6 +72,8 @@ export default function OnboardingScreen() {
         email: formData.email,
         password: formData.password,
         otp: formData.otp,
+        dateOfBirth: formData.dateOfBirth,
+        consents,
         encryptionMode: formData.encryptionMode
       });
       router.push('/chat');
@@ -117,17 +133,28 @@ export default function OnboardingScreen() {
                 placeholder="A secret phrase (Password)" 
                 value={formData.password}
                 onChange={e => setFormData({...formData, password: e.target.value})}
-                className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-lg text-center font-serif text-[#2C332E]" 
+                className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-lg text-center font-serif text-[#2C332E]"
               />
+              <label className="block text-center">
+                <span className="block text-xs uppercase tracking-[0.2em] text-[#8A9386] mb-2">Date of birth (18 or over)</span>
+                <input
+                  type="date"
+                  value={formData.dateOfBirth}
+                  onChange={e => setFormData({...formData, dateOfBirth: e.target.value})}
+                  className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-3 px-2 focus:outline-none focus:border-[#5C7060] transition-colors text-lg text-center font-serif text-[#2C332E]"
+                />
+              </label>
             </div>
-            
-            <button 
+
+            <button
               onClick={() => {
-                if(formData.name && formData.email && formData.password) {
+                if (!formData.name || !formData.email || !formData.password || !formData.dateOfBirth) {
+                  setError('Please fill in all fields to continue.');
+                } else if (!isAdult(formData.dateOfBirth)) {
+                  setError(`Dr. Aria is only for adults aged ${MIN_AGE} and over. If you'd like to talk to someone now, tap "Get help now" above — those lines are free.`);
+                } else {
                   setError('');
                   setStep(2);
-                } else {
-                  setError('Please fill in all fields to continue.');
                 }
               }}
               className="w-full mt-12 text-[#5C7060] py-4 flex items-center justify-center gap-2 hover:text-[#3A423C] transition-all tracking-widest uppercase text-sm"
@@ -193,9 +220,38 @@ export default function OnboardingScreen() {
               </div>
             </div>
 
-            <button 
+            <div className="space-y-4 text-xs text-[#6B7567] leading-relaxed">
+              <p className="text-center italic">
+                Dr. Aria is an AI companion for self-help, not a doctor, a therapist or an emergency service.
+              </p>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consents.healthData}
+                  onChange={e => setConsents({ ...consents, healthData: e.target.checked })}
+                  className="mt-0.5 accent-[#5C7060]"
+                />
+                <span>
+                  I agree that what I share, including information about my mental health, is processed to provide this service,
+                  as described in the <Link href="/privacy" target="_blank" className="underline underline-offset-2">privacy notice</Link>.
+                </span>
+              </label>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consents.terms}
+                  onChange={e => setConsents({ ...consents, terms: e.target.checked })}
+                  className="mt-0.5 accent-[#5C7060]"
+                />
+                <span>
+                  I am 18 or over and I accept the <Link href="/terms" target="_blank" className="underline underline-offset-2">terms</Link>.
+                </span>
+              </label>
+            </div>
+
+            <button
               onClick={handleRequestOtp}
-              disabled={loading}
+              disabled={loading || !consents.healthData || !consents.terms}
               className="w-full mt-8 bg-[#3A423C] text-[#F7F5F0] rounded-full py-4 hover:bg-[#2C332E] transition-all font-serif text-lg tracking-wide shadow-lg shadow-[#3A423C]/10 disabled:opacity-50"
             >
               {loading ? "Preparing..." : "Enter the Room"}
