@@ -198,7 +198,7 @@ node chat.js
 - **Profile**: edit preferred name and city, log out, and erase all data (confirmation dialog, calls `DELETE /privacy/account`; it also clears this browser's private store). You can save a trusted person (name, phone, email); in private mode they are kept only in this browser. The consent checkbox for the "ask first" offer is unticked by default. Private mode offers an encrypted backup download and restore; continuous-thread accounts can switch to private mode and turn weekly reflections on or off. "Download my data" saves everything the server holds as one file.
 - **Re-consent**: when `CONSENT_VERSION` changes, signed-in users see the updated consents before they can chat; the profile stays reachable.
 - **Signup**: date of birth (18+ only), two separate unticked consents, and an honest description of both storage modes.
-- **Terms / Privacy / Safety**: `/terms`, `/privacy` and `/safety` (the published crisis protocol). All three are marked as drafts pending legal review.
+- **Terms / Privacy / Safety**: `/terms`, `/privacy` and `/safety` (the published crisis protocol). Written for the current prototype; there has been no legal review yet.
 - **Forgot / reset password**: `/forgot-password` requests a link, `/reset-password/[token]` sets a new password.
 
 ## 🆘 Helplines

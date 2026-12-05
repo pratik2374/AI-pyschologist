@@ -13,6 +13,10 @@ export default function TermsPage() {
           or a medical device, and it does not diagnose, treat or prescribe. Nothing it says is medical or professional advice.
           If you are worried about your health, please see a qualified professional.
         </p>
+        <p>
+          Dr. Aria is an early version. It is provided as it is, may change or be unavailable at times, and we cannot promise
+          that every reply will be right or helpful.
+        </p>
       </section>
 
       <section>
@@ -44,8 +48,9 @@ export default function TermsPage() {
       <section>
         <h2>Your data and these terms</h2>
         <p>
-          How we handle your information is described in the privacy notice. You can erase all your data at any time from your
-          profile. We may update these terms; if a change affects how your data is used, we will ask for your consent again.
+          How we handle your information is described in the privacy notice. You can download or erase all your data at any
+          time from your profile. When we change these terms or the privacy notice, we ask you to agree again before you can
+          keep chatting.
         </p>
       </section>
     </LegalPage>

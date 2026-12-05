@@ -208,7 +208,7 @@ Details: `docs/research/crisis-response.md` and `system_design.md` §4.
 |---|---|---|
 | D1 | Mode B approach | **B1: device-only** (§1.4a). The vault (B2) can be built later if multi-device sync is needed. |
 | D2 | Derived data for Mode B users | **Crisis flags with level, signal type and time only.** No notes, observations or profile text. Disclosed in the privacy notice. |
-| D3 | Name | **Keep "Dr. Aria".** This makes the AI disclosure mandatory and prominent: the opener says *"I'm Dr. Aria, an AI companion, not a doctor or licensed therapist."* The chat header has a persistent "AI" label, and the 3-hour reminder applies. Legal review of the title is still recommended. |
+| D3 | Name | **Keep "Dr. Aria".** This makes the AI disclosure mandatory and prominent: the opener says *"I'm Dr. Aria, an AI companion, not a doctor or licensed therapist."* The chat header has a persistent "AI" label, and the 3-hour reminder applies. Legal review is deferred while this is a prototype; it is recommended before a public launch. |
 | D4 | Illinois | **Exclude it in the terms, plus non-therapy positioning** ("self-help companion", no therapy claims). |
 
 ## References
