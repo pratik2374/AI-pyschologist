@@ -1,5 +1,8 @@
 require("dotenv").config();
 
+const { validateEnv, frontendOrigins } = require("./config/env");
+validateEnv();
+
 const express      = require("express");
 const cors         = require("cors");
 const helmet       = require("helmet");
@@ -42,7 +45,7 @@ app.use(helmet({
         : false
 }));
 
-const allowedOrigins = process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',').map(u => u.trim()) : [];
+const allowedOrigins = frontendOrigins();
 
 app.use(cors({
     origin: function (origin, callback) {
