@@ -6,7 +6,7 @@
 //   - ChapterSummaries (compressed older history)
 //   - Recent unarchived Messages (verbatim working window)
 //   - Latest WeeklyReport contextSummary
-//   - Latest unresolved CrisisFlag (for post-crisis instruction)
+//   - Recent crisis risk (ai/safety/flags) — profile risk and post-crisis check-in
 //
 // Calculates gap duration, assembles system prompt, formats message history for Groq.
 //
@@ -17,17 +17,13 @@ const LongitudinalProfile = require('../models/LongitudinalProfile');
 const ChapterSummary      = require('../models/ChapterSummary');
 const Message             = require('../models/Message');
 const WeeklyReport        = require('../models/WeeklyReport');
-const CrisisFlag          = require('../models/CrisisFlag');
 
 const { buildSystemPrompt }                                   = require('./prompt');
 const { gapContextInstruction, postCrisisContextInstruction } = require('./openers');
 const { decryptUserKey, decrypt, isMasterKeyConfigured }      = require('../utils/encryption');
-
-// How many recent verbatim messages to load into the working context window
-const WORKING_MEMORY_LIMIT = 30;
-
-// How many recent chapter summaries to inject (compressed older history)
-const CHAPTER_LIMIT = 5;
+const { WORKING_MEMORY_LIMIT, CHAPTER_LIMIT }                 = require('./memoryConfig');
+const { recentRisk }                                          = require('./safety/flags');
+const { profileRiskLevel, shouldInjectPostCrisis }            = require('./safety/policy');
 
 
 /**
@@ -52,7 +48,7 @@ const buildContext = async (userId) => {
         chapters,
         recentMessages,
         latestReport,
-        latestCrisis
+        risk
     ] = await Promise.all([
 
         // 1. User — for state flags and gap calculation
@@ -61,7 +57,7 @@ const buildContext = async (userId) => {
         // 2. Longitudinal profile — Dr. Aria's deep memory of this person
         LongitudinalProfile.findOne({ userId }).lean(),
 
-        // 3. Chapter summaries — compressed older history, most recent 5
+        // 3. Chapter summaries — compressed older history, most recent CHAPTER_LIMIT
         ChapterSummary
             .find({ userId })
             .sort({ chapterNumber: -1 })
@@ -83,12 +79,15 @@ const buildContext = async (userId) => {
             .sort({ weekOf: -1 })
             .lean(),
 
-        // 6. Most recent unresolved high-priority crisis flag (Level 2+)
-        CrisisFlag
-            .findOne({ userId, level: { $gte: 2 }, resolved: false })
-            .sort({ createdAt: -1 })
-            .lean()
+        // 6. Recent crisis risk (flags within the risk window), or null
+        recentRisk(userId)
     ]);
+
+    // Compression keeps the unarchived count well under this cap; reaching it means
+    // compression is failing and the oldest unsummarized messages are being dropped.
+    if (user?.encryptionMode === 'A' && recentMessages.length === WORKING_MEMORY_LIMIT) {
+        console.warn(`[ContextBuilder] Working memory at cap (${WORKING_MEMORY_LIMIT}) for user ${userId} — check chapter compression`);
+    }
 
     // ── Resolve encryption key ───────────────────────────────────────────────────
     // For Mode A users with a configured master key: decrypt the per-user key.
@@ -115,14 +114,17 @@ const buildContext = async (userId) => {
     // ── Situational instructions ─────────────────────────────────────────────────
     const gapInstruction = gapMs !== null ? gapContextInstruction(gapMs) : null;
 
-    const crisisInstruction = latestCrisis
-        ? postCrisisContextInstruction(
-              latestCrisis.level,
-              latestCrisis.createdAt
-                  ? Math.floor((now - new Date(latestCrisis.createdAt).getTime()) / 86400000)
-                  : 0
-          )
+    // Only at the start of a new session — within a session the per-turn safety
+    // assessment (ai/safety/assess.js) carries the crisis context.
+    const crisisInstruction = shouldInjectPostCrisis(gapMs, Boolean(risk))
+        ? postCrisisContextInstruction(risk.maxLevel, Math.floor((now - new Date(risk.latestAt).getTime()) / 86400000))
         : null;
+
+    // Profile risk is derived from recent flags so it never goes stale.
+    const profileWithRisk = profile && {
+        ...profile,
+        currentRiskLevel: profileRiskLevel(risk ? [risk.maxLevel] : [])
+    };
 
     // ── Decrypt chapter summaries ────────────────────────────────────────────────
     // Chapter summaries are stored encrypted for Mode A users.
@@ -140,7 +142,7 @@ const buildContext = async (userId) => {
 
     // ── System prompt assembly ───────────────────────────────────────────────────
     const systemPrompt = buildSystemPrompt({
-        profile,
+        profile:           profileWithRisk,
         chapterSummaries:  decryptedChapters,
         weeklyReport:      latestReport?.contextSummary || null,
         gapInstruction,

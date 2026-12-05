@@ -26,6 +26,11 @@ const { buildContext }  = require('../ai/contextBuilder');
 const { streamTherapistResponse } = require('../ai/groq');
 const { firstSessionOpener }      = require('../ai/openers');
 const { runObserverAsync, OBSERVER_CHUNK_SIZE } = require('../ai/observer');
+const { compressIfNeeded } = require('../ai/chapterCompressor');
+const { assessTurn, recordTurnRisk } = require('../ai/safety/assess');
+const { trustedContactSummary } = require('../ai/safety/trustedContact');
+const { selectHelplines, emergencyLine } = require('../ai/safety/helplines');
+const { withTurnInstruction } = require('../ai/prompt');
 const { encrypt } = require('../utils/encryption');
 
 
@@ -128,9 +133,13 @@ exports.currChat = async (req, res) => {
                 .slice(-30)   // cap at 30 to prevent context stuffing
                 .map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
 
-            // We cannot know the plaintext for Mode B — use a sentinel for observer
-            // The observer will use the full conversationContext sent by client
-            userMsg = null;   // explicitly null — see observer handling below
+            // The client sends the latest user message as the last context entry.
+            if (context.messages.at(-1)?.role !== 'user') {
+                return res.status(400).json({ success: false, message: "conversationContext must end with the user's message" });
+            }
+
+            // Plaintext of the latest message, in RAM only — used for the risk screen.
+            userMsg = context.messages.at(-1).content;
 
         } else {
             // Mode A: client sends plaintext
@@ -202,15 +211,18 @@ exports.currChat = async (req, res) => {
 
         const newMessageCount = updatedUser?.messageCount || 1;
 
-        // ── Assemble Groq messages array ───────────────────────────────────────
-        const plainUserMsg = isModeb
-            ? (req.body?.conversationContext?.slice(-1)?.[0]?.content || '[message]')
-            : userMsg;
+        // ── Assemble LLM messages ──────────────────────────────────────────────
+        // Mode B context already ends with the user's message; Mode A history is
+        // loaded from the DB before this message was saved, so append it.
+        const llmMessages = isModeb
+            ? context.messages
+            : [...context.messages, { role: 'user', content: userMsg }];
 
-        const groqMessages = [
-            ...context.messages,
-            { role: 'user', content: plainUserMsg }
-        ];
+        // ── Risk assessment (before replying) ──────────────────────────────────
+        // Recorded immediately so the level-4 "Let them know" action can find its flag.
+        const safety = await assessTurn({ user, userMsg, messages: llmMessages });
+        recordTurnRisk({ userId, messageId: userMessage._id, assessment: safety })
+            .catch(err => console.error('[Safety] Failed to record risk:', err.message));
 
         // ── Set SSE headers ────────────────────────────────────────────────────
         res.setHeader('Content-Type',      'text/event-stream');
@@ -222,14 +234,28 @@ exports.currChat = async (req, res) => {
         let clientDisconnected = false;
         req.on('close', () => { clientDisconnected = true; });
 
+        // Crisis referral alongside the reply: a quiet chip from level 2 (and helper mode),
+        // the full banner with the trusted-contact option at level 4.
+        if (safety.display) {
+            const isBanner  = safety.display === 'banner';
+            const helplines = selectHelplines({ only24x7: true, limit: 2 });
+            res.write(`data: ${JSON.stringify({
+                type:           'safety',
+                level:          safety.level,
+                display:        safety.display,
+                helplines:      isBanner ? [...helplines, emergencyLine()] : helplines,
+                trustedContact: isBanner ? trustedContactSummary(user) : null
+            })}\n\n`);
+        }
+
         // ── Stream Dr. Aria's response ─────────────────────────────────────────
         let ariaResponseText = '';
         let streamError      = null;
 
         try {
             await streamTherapistResponse(
-                systemPrompt,
-                groqMessages,
+                withTurnInstruction(systemPrompt, safety.instruction),
+                llmMessages,
                 (text) => {
                     if (clientDisconnected) return;
                     ariaResponseText += text;
@@ -272,21 +298,16 @@ exports.currChat = async (req, res) => {
         }
         res.end();
 
-        // ── Fire observer async ────────────────────────────────────────────────
-        // Mode A: use full conversation context from DB (already in context.messages)
-        // Mode B: use client-supplied conversationContext — plaintext lives in RAM here only
-        if (newMessageCount % OBSERVER_CHUNK_SIZE === 0) {
-            const observerMessages = isModeb
-                ? [
-                    // Mode B: use the client-supplied context (in-RAM, never persisted)
-                    ...context.messages,
-                    { role: 'assistant', content: ariaResponseText }
-                  ]
-                : [
-                    ...context.messages,
-                    { role: 'user',      content: userMsg          },
-                    { role: 'assistant', content: ariaResponseText }
-                  ];
+        // ── Background work (never blocks the response) ────────────────────────
+        if (!isModeb) compressIfNeeded(userId);
+
+        // Observer runs on its cadence, or immediately on any turn assessed as risky.
+        // Mode B plaintext context lives in RAM here only and is never persisted.
+        if (safety.level > 0 || newMessageCount % OBSERVER_CHUNK_SIZE === 0) {
+            const observerMessages = [
+                ...llmMessages,
+                { role: 'assistant', content: ariaResponseText }
+            ];
 
             runObserverAsync(
                 userId,
