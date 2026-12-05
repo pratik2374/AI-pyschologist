@@ -1,9 +1,8 @@
-const { decrypt, decryptUserKey, isMasterKeyConfigured } = require('./encryption');
+const { vaultFor } = require('./vault');
 
 /**
- * Reads a user's saved emergency contact.
- * Expects `encryptionKeyEncrypted` and `emergencyContactEncrypted` on the user document.
- * Dev environments without a master key store the contact as plaintext JSON.
+ * Reads a user's saved emergency contact (sealed with their key, utils/vault.js).
+ * Expects `_id`, `encryptionKeyEncrypted` and `emergencyContactEncrypted` on the user document.
  *
  * @returns {{ name: string|null, phone: string|null, email: string|null } | null}
  */
@@ -12,11 +11,9 @@ const readEmergencyContact = (user) => {
     if (!stored) return null;
 
     try {
-        const json = isMasterKeyConfigured() && user.encryptionKeyEncrypted
-            ? decrypt(stored, decryptUserKey(user.encryptionKeyEncrypted))
-            : stored;
-        return JSON.parse(json);
-    } catch {
+        return JSON.parse(vaultFor(user).open(stored));
+    } catch (err) {
+        console.error('[EmergencyContact] Could not open the stored contact:', err.message);
         return null;
     }
 };

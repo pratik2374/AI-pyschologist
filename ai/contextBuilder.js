@@ -20,7 +20,7 @@ const WeeklyReport        = require('../models/WeeklyReport');
 
 const { buildSystemPrompt }                                   = require('./prompt');
 const { gapContextInstruction, postCrisisContextInstruction } = require('./openers');
-const { decryptUserKey, decrypt, isMasterKeyConfigured }      = require('../utils/encryption');
+const { vaultFor, openProfile }                               = require('../utils/vault');
 const { WORKING_MEMORY_LIMIT, CHAPTER_LIMIT }                 = require('./memoryConfig');
 const { recentRisk }                                          = require('./safety/flags');
 const { profileRiskLevel, shouldInjectPostCrisis }            = require('./safety/policy');
@@ -89,21 +89,11 @@ const buildContext = async (userId) => {
         console.warn(`[ContextBuilder] Working memory at cap (${WORKING_MEMORY_LIMIT}) for user ${userId} — check chapter compression`);
     }
 
-    // ── Resolve encryption key ───────────────────────────────────────────────────
-    // For Mode A users with a configured master key: decrypt the per-user key.
-    // For Mode B users or dev environments without ENCRYPTION_MASTER_KEY: null (plaintext).
-    let userKeyBuffer = null;
-    if (
-        user?.encryptionMode === 'A' &&
-        user?.encryptionKeyEncrypted &&
-        isMasterKeyConfigured()
-    ) {
-        try {
-            userKeyBuffer = decryptUserKey(user.encryptionKeyEncrypted);
-        } catch (err) {
-            console.error('[ContextBuilder] Failed to decrypt user key:', err.message);
-        }
-    }
+    // ── Encryption ───────────────────────────────────────────────────────────────
+    // Mode A content is sealed with the user's own key (utils/vault.js); a value that
+    // fails to open throws rather than leaking ciphertext into the prompt. Mode B
+    // context comes from the client, so nothing of theirs is read here.
+    const vault = user?.encryptionMode === 'A' ? vaultFor(user) : null;
 
     // ── Gap calculation ──────────────────────────────────────────────────────────
     const now   = Date.now();
@@ -121,62 +111,38 @@ const buildContext = async (userId) => {
         : null;
 
     // Profile risk is derived from recent flags so it never goes stale.
-    const profileWithRisk = profile && {
-        ...profile,
+    const openedProfile = vault && profile ? openProfile(vault, profile) : profile;
+    const profileWithRisk = openedProfile && {
+        ...openedProfile,
         currentRiskLevel: profileRiskLevel(risk ? [risk.maxLevel] : [])
     };
 
-    // ── Decrypt chapter summaries ────────────────────────────────────────────────
-    // Chapter summaries are stored encrypted for Mode A users.
-    // We decrypt them here before injecting into the system prompt.
-    const decryptedChapters = chapters.map(ch => {
-        if (userKeyBuffer && ch.summary) {
-            try {
-                return { ...ch, summary: decrypt(ch.summary, userKeyBuffer) };
-            } catch {
-                return ch;  // leave encrypted text in place — better than breaking context
-            }
-        }
-        return ch;
-    });
+    const openedChapters = vault
+        ? chapters.map(ch => ({ ...ch, summary: vault.open(ch.summary) }))
+        : chapters;
 
     // ── System prompt assembly ───────────────────────────────────────────────────
     const systemPrompt = buildSystemPrompt({
         profile:           profileWithRisk,
-        chapterSummaries:  decryptedChapters,
-        weeklyReport:      latestReport?.contextSummary || null,
+        chapterSummaries:  openedChapters,
+        weeklyReport:      vault && latestReport ? vault.open(latestReport.contextSummary) : null,
         gapInstruction,
         crisisInstruction
     });
 
-    // ── Message history (Groq format) ────────────────────────────────────────────
-    // Map 'aria' → 'assistant' for Groq API. 'user' stays 'user'.
-    // Decrypt content for Mode A users — Mode B content is opaque to server.
-    // This does NOT include the current message — controller appends it.
-    const messages = recentMessages.map(msg => {
-        let content = msg.content;
-
-        if (userKeyBuffer) {
-            try {
-                content = decrypt(msg.content, userKeyBuffer);
-            } catch {
-                // If decryption fails (e.g. old plaintext message before encryption was enabled),
-                // fall back to raw content so conversation is not broken.
-                content = msg.content;
-            }
-        }
-
-        return {
-            role:    msg.role === 'aria' ? 'assistant' : 'user',
-            content
-        };
-    });
+    // ── Message history ──────────────────────────────────────────────────────────
+    // 'aria' → 'assistant' for the API. Does NOT include the current message — the
+    // controller appends it.
+    const messages = recentMessages.map(msg => ({
+        role:    msg.role === 'aria' ? 'assistant' : 'user',
+        content: vault ? vault.open(msg.content) : msg.content
+    }));
 
     return {
         systemPrompt,
         messages,
         user,
-        userKeyBuffer,   // returned so controller can encrypt new messages with same key
+        vault,   // Mode A: seals the new messages with the same key; null for Mode B
         gapMs,
         isFirstSession: user?.firstSession === true
     };

@@ -6,7 +6,7 @@
 //   2. Build a report generation prompt for the 70B model
 //   3. Generate the report — written in Dr. Aria's voice, as a letter to the user
 //   4. Build a short contextSummary (plaintext, injected into next session)
-//   5. Encrypt the full report content
+//   5. Seal the report and its context summary with the user's key (utils/vault.js)
 //   6. Save to WeeklyReport collection
 //   7. Send the HTML email via Resend
 //
@@ -22,7 +22,7 @@ const WeeklyReport        = require('../models/WeeklyReport');
 const { runCompression }  = require('./groq');      // reuse — it's just non-streaming text generation
 const { sendmail }        = require('../utils/mailsender');
 const { buildReportEmail } = require('../utils/reportEmailTemplate');
-const { decryptUserKey, decrypt, encrypt, isMasterKeyConfigured } = require('../utils/encryption');
+const { vaultFor, openProfile } = require('../utils/vault');
 
 
 /**
@@ -46,15 +46,7 @@ const generateWeeklyReport = async (userId) => {
         const user = await User.findById(userId).lean();
         if (!user || !user.reportOptIn || user.encryptionMode !== 'A') return false;
 
-        // ── Resolve encryption key ───────────────────────────────────────────────
-        let userKeyBuffer = null;
-        if (isMasterKeyConfigured() && user.encryptionKeyEncrypted) {
-            try { userKeyBuffer = decryptUserKey(user.encryptionKeyEncrypted); }
-            catch (err) {
-                console.error(`[WeeklyReporter] Key decryption failed for user ${userId}:`, err.message);
-                return false;
-            }
-        }
+        const vault = vaultFor(user);
 
         // ── Fetch data for the week ──────────────────────────────────────────────
         const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -75,38 +67,19 @@ const generateWeeklyReport = async (userId) => {
         // Skip if no activity this week
         if (recentMessages.length === 0) return false;
 
-        // ── Decrypt content ──────────────────────────────────────────────────────
-        const decryptedMessages = recentMessages.map(msg => {
-            let content = msg.content;
-            if (userKeyBuffer) {
-                try { content = decrypt(msg.content, userKeyBuffer); }
-                catch { /* use raw */ }
-            }
-            return { ...msg, content };
-        });
-
-        const decryptedChapters = recentChapters.map(ch => {
-            let summary = ch.summary;
-            if (userKeyBuffer) {
-                try { summary = decrypt(ch.summary, userKeyBuffer); }
-                catch { /* use raw */ }
-            }
-            return { ...ch, summary };
-        });
-
         // ── Generate report ──────────────────────────────────────────────────────
         const reportPrompt = buildReportPrompt(
             user,
-            decryptedMessages,
-            decryptedChapters,
-            profile,
+            recentMessages.map(msg => ({ ...msg, content: vault.open(msg.content) })),
+            recentChapters.map(ch => ({ ...ch, summary: vault.open(ch.summary) })),
+            openProfile(vault, profile),
             weekStart
         );
 
         const reportText = await runCompression(reportPrompt);  // plain text generation
         if (!reportText || reportText.length < 100) return false;
 
-        // ── Build context summary (plaintext — injected into Dr. Aria's next session) ──
+        // ── Build context summary (injected into Dr. Aria's next session) ──
         const contextSummaryPrompt = `In 2-3 sentences, summarize what the most important themes were in this person's week of therapy, based on this report. Be clinical and concise. Do not include any personally identifying details. Only produce the 2-3 sentences — nothing else.\n\nReport:\n${reportText}`;
         const contextSummary = await runCompression(contextSummaryPrompt);
 
@@ -117,16 +90,12 @@ const generateWeeklyReport = async (userId) => {
             weekStart
         );
 
-        const storedContent = userKeyBuffer
-            ? (() => { try { return encrypt(htmlContent, userKeyBuffer); } catch { return htmlContent; } })()
-            : htmlContent;
-
-        // ── Save WeeklyReport ────────────────────────────────────────────────────
+        // ── Save WeeklyReport (both fields sealed with the user's key) ────────────
         const reportDoc = await WeeklyReport.create({
             userId,
             weekOf:         weekStart,
-            reportContent:  storedContent,
-            contextSummary: contextSummary?.trim() || null
+            reportContent:  vault.seal(htmlContent),
+            contextSummary: vault.seal(contextSummary?.trim() || null)
         });
 
         // ── Send email ───────────────────────────────────────────────────────────

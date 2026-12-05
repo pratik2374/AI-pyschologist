@@ -17,7 +17,7 @@ const LongitudinalProfile = require('../models/LongitudinalProfile');
 const WeeklyReport        = require('../models/WeeklyReport');
 const CrisisFlag          = require('../models/CrisisFlag');
 
-const { encrypt, decryptUserKey, isMasterKeyConfigured } = require('../utils/encryption');
+const { vaultFor, openProfile, openObservation } = require('../utils/vault');
 const { readEmergencyContact } = require('../utils/emergencyContact');
 
 // Bump when the consent wording on the profile page changes (Frontend/app/profile/page.tsx).
@@ -34,7 +34,7 @@ const EMERGENCY_CONTACT_CONSENT_VERSION = '2026-11-21';
  *   - Last 20 Observations (raw clinical metadata chunks)
  *   - Message and chapter counts
  *
- * This data is never encrypted — it is derived clinical metadata, not raw conversation.
+ * Derived clinical metadata, stored sealed with the user's key and opened here for its owner.
  * Showing it to the user is deliberate: they have a right to know what is inferred about them.
  */
 exports.viewProfile = async (req, res) => {
@@ -44,15 +44,17 @@ exports.viewProfile = async (req, res) => {
         const [profile, recentObservations, user, messageCount, chapterCount] = await Promise.all([
             LongitudinalProfile.findOne({ userId }).lean(),
             Observation.find({ userId }).sort({ createdAt: -1 }).limit(20).lean(),
-            User.findById(userId).select('name preferredName encryptionMode reportOptIn messageCount chunkCount firstSession lastSeenAt createdAt').lean(),
+            User.findById(userId).select('name preferredName encryptionMode encryptionKeyEncrypted reportOptIn messageCount chunkCount firstSession lastSeenAt createdAt').lean(),
             Message.countDocuments({ userId }),
             ChapterSummary.countDocuments({ userId })
         ]);
 
+        const vault = user?.encryptionMode === 'A' ? vaultFor(user) : null;
+
         return res.status(200).json({
             success: true,
-            profile: profile || null,
-            recentObservations,
+            profile: vault ? openProfile(vault, profile) : profile,
+            recentObservations: vault ? recentObservations.map(obs => openObservation(vault, obs)) : recentObservations,
             stats: {
                 totalMessages:  messageCount,
                 chapters:       chapterCount,
@@ -109,10 +111,8 @@ exports.updateEmergencyContact = async (req, res) => {
 
         const contactJson = JSON.stringify({ name: name || null, phone: phone || null, email: email || null });
 
-        // Encrypted with the per-user key; dev environments without a master key store plaintext JSON.
-        const emergencyContactEncrypted = isMasterKeyConfigured() && user?.encryptionKeyEncrypted
-            ? encrypt(contactJson, decryptUserKey(user.encryptionKeyEncrypted))
-            : contactJson;
+        // Sealed with the user's key (utils/vault.js).
+        const emergencyContactEncrypted = vaultFor(user).seal(contactJson);
 
         // Separate, explicit consent (unticked by default) to be OFFERED the
         // "let them know" option during a crisis — recorded with the text version.

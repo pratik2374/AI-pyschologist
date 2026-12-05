@@ -25,10 +25,11 @@ export default function PrivacyPage() {
         <h2>How it is protected</h2>
         <ul>
           <li>
-            Continuous-thread mode: your messages, conversation summaries, weekly reports and trusted person are encrypted at
-            rest with a key unique to you (AES-256-GCM). Our server can decrypt them to remember you and write your reports.
+            Continuous-thread mode: your messages, conversation summaries, weekly reports, trusted person, and the insights and
+            safety notes derived from your conversations are encrypted at rest with a key unique to you (AES-256-GCM), and each
+            encrypted item is bound to your account. Our server can decrypt them to remember you and write your reports.
           </li>
-          <li>Derived insights and safety records are stored on our servers and are being moved to encrypted storage.</li>
+          <li>Numbers we need to look things up — risk level, mood score, dates — are stored without encryption.</li>
           <li>
             Private mode: this mode is being rebuilt so that your conversations are kept only on your device. Until that ships,
             messages you send in private mode are stored on our servers without encryption.

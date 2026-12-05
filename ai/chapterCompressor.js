@@ -13,7 +13,7 @@ const ChapterSummary = require('../models/ChapterSummary');
 const User           = require('../models/User');
 const { runCompression }  = require('./groq');
 const { planCompression } = require('./memoryConfig');
-const { decryptUserKey, decrypt, encrypt, isMasterKeyConfigured } = require('../utils/encryption');
+const { vaultFor }        = require('../utils/vault');
 
 const DUPLICATE_KEY = 11000;
 
@@ -50,24 +50,16 @@ const compress = async (userId) => {
     const batchSize = planCompression(unarchivedCount);
     if (batchSize === 0) return;
 
-    const user = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted').lean();
+    const user = await User.findById(userId).select('_id encryptionMode encryptionKeyEncrypted').lean();
     if (!user || user.encryptionMode === 'B') return;
 
-    const userKeyBuffer = user.encryptionKeyEncrypted && isMasterKeyConfigured()
-        ? decryptUserKey(user.encryptionKeyEncrypted)
-        : null;
+    const vault = vaultFor(user);
 
-    const [toCompress, lastChapter] = await Promise.all([
+    const [stored, lastChapter] = await Promise.all([
         Message.find({ userId, isArchived: false }).sort({ createdAt: 1 }).limit(batchSize).lean(),
         ChapterSummary.findOne({ userId }).sort({ chapterNumber: -1 }).select('chapterNumber').lean()
     ]);
-
-    if (userKeyBuffer) {
-        for (const msg of toCompress) {
-            try { msg.content = decrypt(msg.content, userKeyBuffer); }
-            catch { /* pre-encryption plaintext message — use as-is */ }
-        }
-    }
+    const toCompress = stored.map(msg => ({ ...msg, content: vault.open(msg.content) }));
 
     const chapterNumber = (lastChapter?.chapterNumber || 0) + 1;
     const summary = await runCompression(buildCompressionPrompt(toCompress, chapterNumber));
@@ -79,7 +71,7 @@ const compress = async (userId) => {
     await ChapterSummary.create({
         userId,
         chapterNumber,
-        summary: userKeyBuffer ? encrypt(summary, userKeyBuffer) : summary,
+        summary: vault.seal(summary),
         messageRange: {
             fromMessageId: first._id,
             toMessageId:   last._id,

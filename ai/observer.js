@@ -19,6 +19,7 @@ const LongitudinalProfile = require('../models/LongitudinalProfile');
 
 const { runObserver }       = require('./groq');
 const { synthesizeProfile } = require('./profileSynthesizer');
+const { vaultFor, sealObservation } = require('../utils/vault');
 const { loadEpisode, recordFlag } = require('./safety/flags');
 const { FLAG_MIN_LEVEL }    = require('./safety/policy');
 
@@ -105,13 +106,14 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
         const updatedUser = await User.findByIdAndUpdate(
             userId,
             { $inc: { chunkCount: 1 } },
-            { new: true, select: 'chunkCount' }
+            { new: true, select: 'chunkCount encryptionMode encryptionKeyEncrypted' }
         ).lean();
 
         const newChunkCount = updatedUser?.chunkCount || 1;
+        const vault = vaultFor(updatedUser);
 
-        // ── Save Observation document ─────────────────────────────────────────────
-        await Observation.create({
+        // ── Save Observation document (sensitive fields sealed) ───────────────────
+        await Observation.create(sealObservation(vault, {
             userId,
             chunkNumber:    newChunkCount,
             messageRange: {
@@ -125,7 +127,7 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
             riskTrajectory:    sanitizeEnum(observation.riskTrajectory, VALID_RISK_TRAJECTORIES, 'unknown'),
             breakthroughMoment: observation.breakthroughMoment === true,
             breakthroughNote:  observation.breakthroughNote || null
-        });
+        }));
 
         // ── Update therapy mode on aria message ───────────────────────────────────
         const therapyMode = sanitizeEnum(observation.therapyMode, VALID_THERAPY_MODES, 'none');
@@ -146,7 +148,7 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
                     $push: {
                         episodicMemory: {
                             date:         new Date(),
-                            summary:      observation.breakthroughNote,
+                            summary:      vault.seal(observation.breakthroughNote),
                             significance: observation.sessionQuality === 'breakthrough'
                                 ? 'breakthrough'
                                 : 'turning_point'

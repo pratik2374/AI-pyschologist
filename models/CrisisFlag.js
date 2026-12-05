@@ -32,11 +32,11 @@ const crisisFlagSchema = new mongoose.Schema(
         },
 
         // ─── Context ───────────────────────────────────────────────────────────
-        // Brief clinical note written by the observer — NOT the raw user message.
-        // e.g. "User expressed passive suicidal ideation in context of relationship breakdown."
+        // Brief clinical note from the classifier/observer — never the raw user message.
+        // Sealed with the user's key (utils/vault.js); null for Mode B users.
         context: {
             type: String,
-            required: true
+            default: null
         },
 
         // The specific signal type that was detected

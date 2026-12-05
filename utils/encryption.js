@@ -9,8 +9,10 @@
 //   - A DB breach exposes only encrypted blobs — no master key in DB
 //   - Each user's data is isolated — one key per user
 //
-// Ciphertext format: "hex_iv:hex_authTag:hex_ciphertext"
-// All three parts are hex-encoded and joined with colons.
+// Ciphertext format: "v1:hex_iv:hex_authTag:hex_ciphertext". Optional additional
+// authenticated data (AAD) binds a ciphertext to its context (utils/vault.js uses the
+// owner's id), so it cannot be moved to another record unnoticed.
+// Legacy "hex_iv:hex_authTag:hex_ciphertext" values (no version, no AAD) still decrypt.
 //
 // Usage:
 //   const { encrypt, decrypt, generateUserKey, encryptUserKey, decryptUserKey } = require('./encryption');
@@ -27,6 +29,12 @@ const ALGORITHM       = 'aes-256-gcm';
 const IV_BYTES        = 12;   // 96-bit IV — GCM standard
 const AUTH_TAG_BYTES  = 16;   // 128-bit auth tag — maximum security
 const KEY_BYTES       = 32;   // 256-bit key
+const VERSION         = 'v1';
+
+const CIPHERTEXT_PATTERN = /^(v1:)?[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]*$/;
+
+/** True if the value has the shape of a ciphertext produced by encrypt(). */
+const isCiphertext = (value) => typeof value === 'string' && CIPHERTEXT_PATTERN.test(value);
 
 
 // ── Core encrypt / decrypt ─────────────────────────────────────────────────────
@@ -36,51 +44,53 @@ const KEY_BYTES       = 32;   // 256-bit key
  *
  * @param {string} plaintext
  * @param {Buffer} keyBuffer — 32 bytes
- * @returns {string} "hex_iv:hex_authTag:hex_ciphertext"
+ * @param {string} [aad]     — context the ciphertext is bound to; decrypt needs the same value
+ * @returns {string} "v1:hex_iv:hex_authTag:hex_ciphertext"
  */
-const encrypt = (plaintext, keyBuffer) => {
+const encrypt = (plaintext, keyBuffer, aad) => {
     const iv     = crypto.randomBytes(IV_BYTES);
     const cipher = crypto.createCipheriv(ALGORITHM, keyBuffer, iv, {
         authTagLength: AUTH_TAG_BYTES
     });
+    if (aad) cipher.setAAD(Buffer.from(aad, 'utf8'));
 
     const encrypted = Buffer.concat([
         cipher.update(plaintext, 'utf8'),
         cipher.final()
     ]);
 
-    const authTag = cipher.getAuthTag();
-
     return [
+        VERSION,
         iv.toString('hex'),
-        authTag.toString('hex'),
+        cipher.getAuthTag().toString('hex'),
         encrypted.toString('hex')
     ].join(':');
 };
 
 
 /**
- * Decrypts a string produced by encrypt().
+ * Decrypts a string produced by encrypt() (or the legacy unversioned format).
  *
- * @param {string} ciphertext — "hex_iv:hex_authTag:hex_ciphertext"
- * @param {Buffer} keyBuffer  — 32 bytes
+ * @param {string} ciphertext
+ * @param {Buffer} keyBuffer — 32 bytes
+ * @param {string} [aad]     — must match the value used to encrypt (ignored for legacy values)
  * @returns {string} original plaintext
- * @throws if the auth tag fails (tampered or wrong key)
+ * @throws if the format is wrong, or the auth tag fails (tampered, wrong key or wrong AAD)
  */
-const decrypt = (ciphertext, keyBuffer) => {
+const decrypt = (ciphertext, keyBuffer, aad) => {
     const parts = ciphertext.split(':');
-    if (parts.length !== 3) {
-        throw new Error('Invalid ciphertext format — expected iv:authTag:data');
+    const versioned = parts.length === 4 && parts[0] === VERSION;
+    if (!versioned && parts.length !== 3) {
+        throw new Error('Invalid ciphertext format — expected v1:iv:authTag:data');
     }
 
-    const iv       = Buffer.from(parts[0], 'hex');
-    const authTag  = Buffer.from(parts[1], 'hex');
-    const data     = Buffer.from(parts[2], 'hex');
+    const [iv, authTag, data] = (versioned ? parts.slice(1) : parts).map(p => Buffer.from(p, 'hex'));
 
     const decipher = crypto.createDecipheriv(ALGORITHM, keyBuffer, iv, {
         authTagLength: AUTH_TAG_BYTES
     });
     decipher.setAuthTag(authTag);
+    if (versioned && aad) decipher.setAAD(Buffer.from(aad, 'utf8'));
 
     return Buffer.concat([
         decipher.update(data),
@@ -155,6 +165,7 @@ const isMasterKeyConfigured = () => {
 module.exports = {
     encrypt,
     decrypt,
+    isCiphertext,
     generateUserKey,
     encryptUserKey,
     decryptUserKey,

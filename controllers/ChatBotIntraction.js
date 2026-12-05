@@ -31,7 +31,6 @@ const { assessTurn, recordTurnRisk } = require('../ai/safety/assess');
 const { trustedContactSummary } = require('../ai/safety/trustedContact');
 const { selectHelplines, emergencyLine } = require('../ai/safety/helplines');
 const { withTurnInstruction } = require('../ai/prompt');
-const { encrypt } = require('../utils/encryption');
 
 
 // ─── Past History ──────────────────────────────────────────────────────────────
@@ -47,25 +46,17 @@ exports.pastHistory = async (req, res) => {
     try {
         const userId  = req.decoded?.userid;
         const context = await buildContext(userId);
-        const { user, userKeyBuffer } = context;
+        const { user, vault } = context;
 
         const rawMessages = await Message
             .find({ userId })
             .sort({ createdAt: 1 })
             .lean();
 
-        // Mode A — decrypt before sending to client
-        // Mode B — send raw ciphertext; client holds the key and decrypts locally
-        const messages = rawMessages.map(msg => {
-            if (userKeyBuffer && user?.encryptionMode === 'A') {
-                try {
-                    return { ...msg, content: require('../utils/encryption').decrypt(msg.content, userKeyBuffer) };
-                } catch {
-                    return msg;   // fallback: return as-is if decryption fails
-                }
-            }
-            return msg;
-        });
+        // Mode A — opened with the user's key (throws on tampering rather than leaking ciphertext)
+        const messages = vault
+            ? rawMessages.map(msg => ({ ...msg, content: vault.open(msg.content) }))
+            : rawMessages;
 
         return res.status(200).json({
             success:  true,
@@ -102,7 +93,7 @@ exports.currChat = async (req, res) => {
     try {
         // ── Identify mode and extract payload ─────────────────────────────────
         const context = await buildContext(userId);
-        const { user, isFirstSession, gapMs, userKeyBuffer, systemPrompt } = context;
+        const { user, isFirstSession, gapMs, vault, systemPrompt } = context;
         const isModeb = user?.encryptionMode === 'B';
 
         // ── Extract and validate message ──────────────────────────────────────
@@ -153,23 +144,9 @@ exports.currChat = async (req, res) => {
                 return res.status(400).json({ success: false, message: 'Message too long (max 4000 characters)' });
             }
 
-            // Encrypt for storage
-            contentToStore = (() => {
-                if (userKeyBuffer) {
-                    try { return encrypt(userMsg, userKeyBuffer); }
-                    catch { return userMsg; }
-                }
-                return userMsg;
-            })();
+            // Sealed with the user's key; an encryption failure fails the request.
+            contentToStore = vault.seal(userMsg);
         }
-
-        const encryptContent = (plaintext) => {
-            if (!isModeb && userKeyBuffer) {
-                try { return encrypt(plaintext, userKeyBuffer); }
-                catch { return plaintext; }
-            }
-            return plaintext;
-        };
 
         // ── Calculate gap duration ─────────────────────────────────────────────
         const gapDuration = user?.lastSeenAt ? gapMs : null;
@@ -183,7 +160,7 @@ exports.currChat = async (req, res) => {
                 await Message.create({
                     userId,
                     role:    'aria',
-                    content: encryptContent(openerText)
+                    content: vault.seal(openerText)
                 });
                 context.messages.unshift({ role: 'assistant', content: openerText });
             }
@@ -284,7 +261,7 @@ exports.currChat = async (req, res) => {
             ariaMessage = await Message.create({
                 userId,
                 role:    'aria',
-                content: encryptContent(ariaResponseText)
+                content: vault.seal(ariaResponseText)
             });
         }
 

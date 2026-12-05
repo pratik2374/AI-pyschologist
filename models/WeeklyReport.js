@@ -27,9 +27,8 @@ const weeklyReportSchema = new mongoose.Schema(
             required: true
         },
 
-        // A short plaintext summary (2–3 sentences) used for context injection
-        // into Dr. Aria's system prompt at the start of the next session.
-        // Not encrypted — it's a high-level summary, not raw content.
+        // A short summary (2–3 sentences) used for context injection into Dr. Aria's
+        // system prompt at the start of the next session. Sealed with the user's key.
         contextSummary: {
             type: String,
             default: null

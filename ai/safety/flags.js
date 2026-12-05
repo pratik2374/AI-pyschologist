@@ -5,6 +5,8 @@
 const CrisisFlag          = require('../../models/CrisisFlag');
 const LongitudinalProfile = require('../../models/LongitudinalProfile');
 const Message             = require('../../models/Message');
+const User                = require('../../models/User');
+const { vaultFor }        = require('../../utils/vault');
 const {
     EPISODE_WINDOW_MS,
     RISK_WINDOW_MS,
@@ -66,7 +68,12 @@ const refreshProfileRisk = async (userId, newFlag, now = Date.now()) => {
 const recordFlag = async ({ userId, messageId, level, context, signalType, source }) => {
     if (level < FLAG_MIN_LEVEL) return null;
 
-    const flag = await CrisisFlag.create({ userId, messageId, level, context, signalType, source });
+    // The clinical note is sealed with the user's key; Mode B users have no server key,
+    // so their flags keep only level, signal type and time (no note).
+    const user = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted').lean();
+    const note = user?.encryptionMode === 'A' ? vaultFor(user).seal(context) : null;
+
+    const flag = await CrisisFlag.create({ userId, messageId, level, context: note, signalType, source });
     await Promise.all([
         Message.updateOne({ _id: messageId }, { crisisDetected: true }),
         refreshProfileRisk(userId, flag)
