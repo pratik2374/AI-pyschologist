@@ -67,6 +67,17 @@ The server stores no message content. The honest promise is "nothing readable is
 7. **Switching A → B**: `POST /privacy/switch-to-private` (explicit confirmation). The browser first saves the full
    history; the server then deletes its copies, the derived data and the key.
 
+### Data rights (both modes)
+- **Access**: `GET /privacy/export` returns everything the server holds about the user, opened, as one JSON file.
+  In Mode B that is the account, consents and crisis records; the conversation is on the device.
+- **Consent versioning**: `CONSENT_VERSION` (`utils/eligibility.js`) is bumped whenever the consent wording, `/terms` or
+  `/privacy` changes. `/auth/me` reports `consentRequired`; the app then shows a re-consent screen, and
+  `requireCurrentConsent` (`middlewares/consent.js`) answers chat routes with `403 CONSENT_REQUIRED` until
+  `POST /privacy/consent` records the new version. Export and erasure stay available meanwhile.
+- **Erasure**: `DELETE /privacy/account` deletes everything immediately.
+- **Grievance contact**: `PRIVACY_CONTACT_EMAIL` (required in production), served by `GET /privacy/contact` and shown
+  on `/privacy`.
+
 ## 3. Asynchronous AI Subsystems
 
 To keep the user experience fast, Dr. Aria splits AI processing into a synchronous streaming track and several asynchronous tracks. All background work starts after the SSE response has ended.
@@ -79,7 +90,7 @@ To keep the user experience fast, Dr. Aria splits AI processing into a synchrono
    - Messages are marked archived **only after** the summary is saved, so no message is ever missing from both the verbatim window and the chapters.
    - Working memory loads up to **60** messages (`WORKING_MEMORY_LIMIT`), which leaves headroom for turns that arrive while a compression is in flight. Hitting the cap logs a warning, because it means compression is failing.
    - A per-process in-flight set skips a redundant run for the same user, and a **unique `{userId, chapterNumber}` index** prevents duplicate chapters across instances.
-5. **Weekly Reporter**: A cron job (`utils/weeklyReportCron.js`, Sundays 02:30 UTC / 08:00 IST) writes a letter for opted-in Mode A users and stores a short context summary for their next session.
+5. **Weekly Reporter**: due every Sunday at 08:00 IST (02:30 UTC) for opted-in Mode A users. `ai/reportSchedule.js` computes the week being reported; a cron job (`utils/weeklyReportCron.js`) runs hourly so a server that was down on Sunday catches up, five users at a time. Each user's week is claimed by inserting a `WeeklyReport` row (unique `{userId, weekOf}`), so two instances never write the same letter; a failed run releases the claim for the next hour. A week with no conversation is marked `empty`. The letter and its context summary are sealed; the user reads the letter on the Reflections page (`GET /privacy/reports`), and the email is only a notice that it is ready, with no content.
 
 ## 4. Crisis Safety Layer (`ai/safety/`)
 

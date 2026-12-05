@@ -175,6 +175,8 @@ Details: `docs/research/crisis-response.md` and `system_design.md` §4.
    - the privacy notice, including OpenAI processing.
 
    Trusted-contact consent already exists.
+
+   *Implemented:* the version is `CONSENT_VERSION`; a change asks every user again before chat resumes (`middlewares/consent.js`). DPDP rights are served by `GET /privacy/export` (access), the profile (correction), `DELETE /privacy/account` (erasure) and a grievance contact (`PRIVACY_CONTACT_EMAIL`, `GET /privacy/contact`).
 4. **Public "How Aria handles crisis" page** (`/safety`). A plain-language description of the protocol, as required by CA SB 243 and NY §1701.
 5. **Aggregate referral counter.** A `SafetyMetric` collection with fields `{ month, level, display, count }` and **no userId**, incremented whenever a chip or banner is shown. It supports CA's annual report.
 6. **Crisis-flag retention.** A TTL index, for example 12 months, documented in the privacy notice.

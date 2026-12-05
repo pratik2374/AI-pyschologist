@@ -33,7 +33,7 @@ Dr. Aria is an AI-driven psychological chat application. It provides real-time, 
 - **Dual-Mode Privacy**:
   - **Continuous thread (Mode A)**: messages, chapter summaries, weekly reports, the trusted person, and the derived insights and safety notes are sealed with AES-256-GCM under a per-user key (itself wrapped by `ENCRYPTION_MASTER_KEY`). Every ciphertext is versioned and bound to its owner; failures throw rather than fall back to plaintext. All of it goes through one module, `utils/vault.js`.
   - **Private mode (Mode B, device-only)**: the conversation, the trusted person and long-term memory are sealed in the browser (IndexedDB, non-extractable AES-GCM key). The server stores no message content, only crisis level, signal type and time. Memory summaries are computed in RAM (`POST /chat/summarize`) and returned to the device. A password-protected backup (PBKDF2-SHA256, 600k iterations) moves history between devices. Dr. Aria still reads each message in memory to reply.
-- **Compliance**: an AI disclosure in the first message and chat header, plus a reminder every 3 hours; an 18+ gate; separate, versioned consents at signup; `/terms`, `/privacy` and the published crisis protocol at `/safety`; anonymous monthly referral counts (`GET /safety/report`, admin); crisis flags expire after 12 months.
+- **Compliance**: an AI disclosure in the first message and chat header, plus a reminder every 3 hours; an 18+ gate; separate, versioned consents at signup, asked again whenever the notice or terms change (chat pauses until then); a data export (`GET /privacy/export`); a grievance contact from `PRIVACY_CONTACT_EMAIL`; `/terms`, `/privacy` and the published crisis protocol at `/safety`; anonymous monthly referral counts (`GET /safety/report`, admin); crisis flags expire after 12 months.
 - **Accounts & Sessions**: OTP-verified signup, HttpOnly JWT cookies, session renewal on page load, and password reset by email. Resetting a password signs out every other device.
 - **Built-in CLI Tool**: `chat.js` lets you talk to the backend without the frontend.
 
@@ -44,7 +44,7 @@ Dr. Aria is an AI-driven psychological chat application. It provides real-time, 
 - **Database**: MongoDB (Mongoose 8).
 - **AI Integration**: OpenAI SDK (the wrapper file is still named `ai/groq.js` for historical reasons).
 - **Security**: JWT in HttpOnly cookies, bcrypt password hashing, AES-256-GCM envelope encryption, Helmet, express-rate-limit.
-- **Email**: Resend (OTPs, password reset links, weekly reports).
+- **Email**: Resend (OTPs, password reset links, weekly reflection notices without content).
 
 ## 📂 Project Structure
 
@@ -195,7 +195,8 @@ node chat.js
   - If the user has a trusted person with consent, the banner also offers a "let them know" button.
 - **Get help now**: on every screen. It lists the verified helplines from `GET /safety/helplines`, with tap-to-call links.
 - **Dashboard**: real data from `/privacy/profile`: an emotional-state trend from recent observations and the most frequent themes.
-- **Profile**: edit preferred name and city, log out, and erase all data (confirmation dialog, calls `DELETE /privacy/account`; it also clears this browser's private store). You can save a trusted person (name, phone, email); in private mode they are kept only in this browser. The consent checkbox for the "ask first" offer is unticked by default. Private mode offers an encrypted backup download and restore; continuous-thread accounts can switch to private mode.
+- **Profile**: edit preferred name and city, log out, and erase all data (confirmation dialog, calls `DELETE /privacy/account`; it also clears this browser's private store). You can save a trusted person (name, phone, email); in private mode they are kept only in this browser. The consent checkbox for the "ask first" offer is unticked by default. Private mode offers an encrypted backup download and restore; continuous-thread accounts can switch to private mode and turn weekly reflections on or off. "Download my data" saves everything the server holds as one file.
+- **Re-consent**: when `CONSENT_VERSION` changes, signed-in users see the updated consents before they can chat; the profile stays reachable.
 - **Signup**: date of birth (18+ only), two separate unticked consents, and an honest description of both storage modes.
 - **Terms / Privacy / Safety**: `/terms`, `/privacy` and `/safety` (the published crisis protocol). All three are marked as drafts pending legal review.
 - **Forgot / reset password**: `/forgot-password` requests a link, `/reset-password/[token]` sets a new password.
@@ -224,6 +225,10 @@ KIRAN was merged into Tele-MANAS and is no longer listed. The old Vandrevala (18
 ## 🔒 Privacy API
 
 - `POST /api/v1/chat/summarize`: private mode only. Summarises up to 20 device-held messages into a chapter and returns it. Nothing is stored.
+- `GET /api/v1/privacy/export`: everything the server holds about the user, opened, as a JSON attachment.
+- `POST /api/v1/privacy/consent`: records `{ healthData: true, terms: true }` against the current `CONSENT_VERSION`.
+- `GET /api/v1/privacy/contact`: public; the grievance contact email.
+- `GET /api/v1/privacy/reports`: the user's weekly reflections, opened.
 - `POST /api/v1/privacy/switch-to-private`: requires `{ confirmSwitch: true }`. Run it after the browser has saved the full history. It deletes the server copies, the derived data and the key, and reduces crisis flags to level, type and time. It cannot be undone.
 
 ## 🛡 Security & Rate Limiting
@@ -237,7 +242,7 @@ KIRAN was merged into Tele-MANAS and is no longer listed. The old Vandrevala (18
 
 ## 🔄 Automated Tasks
 
-- **Weekly Reporter (`utils/weeklyReportCron.js`)**: every Sunday at 08:00 IST (02:30 UTC), opted-in Mode A users get a personal letter from Dr. Aria built from the week's conversations, chapter summaries and profile. A short summary of it is fed into their next session.
+- **Weekly Reporter (`utils/weeklyReportCron.js`)**: every Sunday at 08:00 IST (02:30 UTC), opted-in Mode A users get a personal letter from Dr. Aria built from the week's conversations, chapter summaries and profile. It is read in the app; the email only says it is ready. The job runs hourly to catch up after downtime, and a unique per-week row stops two instances writing the same letter. A short summary of it is fed into their next session.
 
 ---
 *Disclaimer: Dr. Aria is an AI tool designed for psychological support simulation and is not a replacement for professional human psychiatric or medical help.*
