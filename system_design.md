@@ -31,26 +31,41 @@ The system follows a decoupled architecture consisting of a frontend client, a b
 
 The application implements a dual-mode privacy approach, which dictates how data flows between the client, server, and database.
 
-### Mode A (Server-Side Encryption)
-In this mode, the server holds the encryption keys and manages decryption in RAM.
+### Mode A (continuous thread, server-side encryption)
+The server holds the user's key and opens content in RAM only. All sealing and opening goes through `utils/vault.js`:
+ciphertexts are `v1:` versioned AES-256-GCM, bound to their owner with additional authenticated data, and any failure
+throws instead of falling back to plaintext. Sealed fields: messages, chapter summaries, weekly reports and their context
+summaries, the trusted person, profile text (themes, notes, styles, progress markers, episodic memories, risk-history
+notes), observation themes, ideation flags and notes, and crisis-flag notes. Levels, scores, enums and dates stay
+queryable. `scripts/migrate_encryption.js` upgrades older data.
 1. **Request**: Client sends plaintext `message` (max 4,000 characters).
 2. **Context**: Server fetches the 8 most recent chapter summaries and up to 60 unarchived messages, decrypts them in RAM, and builds the context window.
 3. **Risk assessment**: the safety layer assesses the turn before anything is streamed (Section 4).
 4. **AI Generation**: Server streams the plaintext response back to the client via SSE, preceded by a `safety` event when the turn is flagged.
-5. **Storage**: Both user message and AI response are encrypted (AES-256-GCM, per-user key) before being saved to MongoDB.
+5. **Storage**: Both user message and AI response are sealed with the user's key before being saved to MongoDB.
 6. **Background**: chapter compression check, then the observer if it is due (see Section 3).
 
-`ENCRYPTION_MASTER_KEY` is required in production. In development without it, Mode A data is stored in plaintext.
+`ENCRYPTION_MASTER_KEY` is required in production. In development without it, the vault passes values through unencrypted.
 
-### Mode B (Zero-Knowledge, partially implemented)
-The design goal is that the server never sees or stores readable history.
-1. **Request**: Client sends `encryptedMessage` (for storage) and `conversationContext`, the recent history for this request only. The context **must end with the user's new message**, or the server rejects it with 400. The frontend maps its `aria` role to `assistant`.
-2. **Context**: Server keeps the last 30 entries of `conversationContext` (each capped at 4,000 characters) and uses them in RAM to feed the LLM. The user's message is no longer appended a second time.
-3. **AI Generation**: The same risk assessment runs on the in-RAM context. The trusted-contact option is never offered, because Mode B stores no contact server-side. The server then streams the response via SSE. Aria's reply is not stored server-side.
-4. **Storage**: Server stores only the `encryptedMessage` value.
-5. **Background**: Mode B users are **never compressed**, since the server holds only their side of the conversation. The observer still runs on the in-RAM context and stores clinical metadata.
-
-**Current gap:** client-side encryption is not built yet. The frontend sends the plaintext message as `encryptedMessage`, so Mode B messages are stored unencrypted, and Aria's replies are not persisted anywhere, so history is lost on reload. See "Decision needed: Mode B" in `docs/superpowers/plans/2026-11-21-00-overview.md`.
+### Mode B (private mode, device-only)
+The server stores no message content. The honest promise is "nothing readable is stored on our servers": Dr. Aria
+(and OpenAI) still read each message in memory to reply. Design and decisions:
+`docs/design/2026-12-05-encryption-and-crisis-remediation.md`.
+1. **Device storage**: the browser seals the conversation (both sides), chapter summaries and the trusted person under a
+   non-extractable AES-GCM key in IndexedDB (`Frontend/lib/privateStore.ts`).
+2. **Request**: `{ conversationContext, memory, hasTrustedContact }`. The context holds the unsummarised turns and must
+   end with the new message (else 400); memory holds the device's 8 most recent chapter summaries
+   (`controllers/chatRequest.js`).
+3. **AI Generation**: the same pre-reply risk assessment runs, then the reply streams via SSE. On a first session the
+   opener arrives in `done`.
+4. **Storage**: none on the server, apart from a crisis flag with level, signal type and time (no note, no message
+   reference). No observer, profile, reports or compression run.
+5. **Memory**: once more than 40 messages are unsummarised, the device sends the oldest 20 to `POST /chat/summarize`,
+   which returns a summary and stores nothing.
+6. **Trusted person and backup**: "Let them know" sends the device-held contact for that one email. A password-protected
+   backup file (PBKDF2-SHA256 at 600,000 iterations, AES-GCM) moves history between devices.
+7. **Switching A → B**: `POST /privacy/switch-to-private` (explicit confirmation). The browser first saves the full
+   history; the server then deletes its copies, the derived data and the key.
 
 ## 3. Asynchronous AI Subsystems
 

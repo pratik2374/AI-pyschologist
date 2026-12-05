@@ -1,7 +1,20 @@
 # Encryption and Crisis Handling: Gaps and Remediation Design
 
 **Date:** 2026-12-05
-**Status:** Decisions made 2026-12-05 (§3). Mode B uses the **device-only** design (§1.4a); the vault design (§1.4) is kept for reference only. Nothing has been built yet.
+**Status (2026-12-05):** Decisions made (§3); Mode B uses the **device-only** design (§1.4a), and the vault design (§1.4) is kept for reference only.
+
+**Built** on branch `feat/safety-privacy-overhaul`:
+- AI disclosure and the 3-hour reminder.
+- 18+ gate, separate consents, `/terms` and `/privacy`.
+- `/safety` page, anonymous referral counts, fallback monitoring and 12-month flag retention.
+- Mode A hardening (E1): per-user vault, `v1` owner-bound ciphertext, fail closed, derived data sealed, migration script.
+- Device-only private mode (E2, E3).
+
+**Still open:**
+- E4 (Key Vault, OpenAI ZDR).
+- The evals (need the API key).
+- Clinician sign-off.
+- The safety-plan flow and caring contact (§2.3, items 8–9).
 **Scope:**
 - Part 1 covers what is wrong with encryption today and an acceptable way to fix it.
 - Part 2 covers what still needs to be done in crisis handling after the safety layer shipped on 2026-11-21.

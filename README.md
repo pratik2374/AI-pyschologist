@@ -31,8 +31,9 @@ Dr. Aria is an AI-driven psychological chat application. It provides real-time, 
   - **Compressor**: folds old messages into chapter summaries. A message is archived only after its summary is saved, and concurrent runs can't write duplicate chapters.
   - **Synthesizer**: maintains the longitudinal profile.
 - **Dual-Mode Privacy**:
-  - **Mode A (Server-Side Encryption)**: messages, chapter summaries, emergency contacts and weekly reports are encrypted with AES-256-GCM using a per-user key, which is itself encrypted with `ENCRYPTION_MASTER_KEY`. The server decrypts in RAM only.
-  - **Mode B (Zero-Knowledge, in progress)**: the server never builds history for these users. The client sends the recent conversation with each request, it is used in RAM only, and Mode B users are never compressed. Client-side encryption is **not implemented yet**: the frontend currently sends the message unencrypted in the `encryptedMessage` field, so it is stored as plaintext.
+  - **Continuous thread (Mode A)**: messages, chapter summaries, weekly reports, the trusted person, and the derived insights and safety notes are sealed with AES-256-GCM under a per-user key (itself wrapped by `ENCRYPTION_MASTER_KEY`). Every ciphertext is versioned and bound to its owner; failures throw rather than fall back to plaintext. All of it goes through one module, `utils/vault.js`.
+  - **Private mode (Mode B, device-only)**: the conversation, the trusted person and long-term memory are sealed in the browser (IndexedDB, non-extractable AES-GCM key). The server stores no message content, only crisis level, signal type and time. Memory summaries are computed in RAM (`POST /chat/summarize`) and returned to the device. A password-protected backup (PBKDF2-SHA256, 600k iterations) moves history between devices. Dr. Aria still reads each message in memory to reply.
+- **Compliance**: an AI disclosure in the first message and chat header, plus a reminder every 3 hours; an 18+ gate; separate, versioned consents at signup; `/terms`, `/privacy` and the published crisis protocol at `/safety`; anonymous monthly referral counts (`GET /safety/report`, admin); crisis flags expire after 12 months.
 - **Accounts & Sessions**: OTP-verified signup, HttpOnly JWT cookies, session renewal on page load, and password reset by email. Resetting a password signs out every other device.
 - **Built-in CLI Tool**: `chat.js` lets you talk to the backend without the frontend.
 
@@ -194,7 +195,9 @@ node chat.js
   - If the user has a trusted person with consent, the banner also offers a "let them know" button.
 - **Get help now**: on every screen. It lists the verified helplines from `GET /safety/helplines`, with tap-to-call links.
 - **Dashboard**: real data from `/privacy/profile`: an emotional-state trend from recent observations and the most frequent themes.
-- **Profile**: edit preferred name and city, log out, and erase all data (confirmation dialog, calls `DELETE /privacy/account`). You can also save a trusted person (name, phone, email). The consent checkbox for the "ask first" offer is unticked by default.
+- **Profile**: edit preferred name and city, log out, and erase all data (confirmation dialog, calls `DELETE /privacy/account`; it also clears this browser's private store). You can save a trusted person (name, phone, email); in private mode they are kept only in this browser. The consent checkbox for the "ask first" offer is unticked by default. Private mode offers an encrypted backup download and restore; continuous-thread accounts can switch to private mode.
+- **Signup**: date of birth (18+ only), two separate unticked consents, and an honest description of both storage modes.
+- **Terms / Privacy / Safety**: `/terms`, `/privacy` and `/safety` (the published crisis protocol). All three are marked as drafts pending legal review.
 - **Forgot / reset password**: `/forgot-password` requests a link, `/reset-password/[token]` sets a new password.
 
 ## 🆘 Helplines
@@ -215,7 +218,13 @@ KIRAN was merged into Tele-MANAS and is no longer listed. The old Vandrevala (18
 ## 🔌 Safety API
 
 - `GET /api/v1/safety/helplines?region=IN|US`: public and cacheable for 1 h. Returns the helpline list, including emergency.
-- `POST /api/v1/safety/notify-contact`: authenticated and behind the auth rate limiter. This is the user's own "let them know" tap. It works only during a level-4 episode, in Mode A, with recorded consent and a saved email, and at most once per 24 h. The claim is atomic, so a double tap sends once.
+- `POST /api/v1/safety/notify-contact`: authenticated and behind the auth rate limiter. This is the user's own "let them know" tap. It works only during a level-4 episode, with consent, and at most once per 24 h. In Mode A the contact comes from the sealed record; in private mode the device sends it with the tap and the server never stores it. The claim is atomic, so a double tap sends once.
+- `GET /api/v1/safety/report`: admin only. Anonymous monthly counts of referral chips, banners and classifier fallbacks.
+
+## 🔒 Privacy API
+
+- `POST /api/v1/chat/summarize`: private mode only. Summarises up to 20 device-held messages into a chapter and returns it. Nothing is stored.
+- `POST /api/v1/privacy/switch-to-private`: requires `{ confirmSwitch: true }`. Run it after the browser has saved the full history. It deletes the server copies, the derived data and the key, and reduces crisis flags to level, type and time. It cannot be undone.
 
 ## 🛡 Security & Rate Limiting
 
