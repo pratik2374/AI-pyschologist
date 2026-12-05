@@ -14,7 +14,8 @@
     "test:verbose": "node tests/cli.js --verbose",
     "test:clean": "node tests/cli.js --suite=all --clean",
     "chat": "node chat.js",
-    "test:unit": "node --test \"tests/unit/*.test.js\""
+    "test:unit": "node --test \"tests/unit/*.test.js\"",
+    "docs:prompts": "node scripts/export_prompts.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

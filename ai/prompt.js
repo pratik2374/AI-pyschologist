@@ -1,47 +1,25 @@
 // Master Prompt Assembler
-// Builds the complete system prompt sent to Groq on every request.
+// Builds the system prompt sent with every Dr. Aria reply.
 //
-// Structure:
-//   1. Persona          — who Dr. Aria is
-//   2. Clinical library — CBT, psychoanalytic, humanistic, crisis, research
-//   3. Rules            — how she speaks and behaves
-//   4. Memory context   — injected dynamically per user (profile, chapters, report)
-//   5. Gap/crisis hint  — injected if returning user has a gap or crisis history
+//   1. CORE      — identity and conversational method        (ai/sections/core.js)
+//   2. CULTURE   — Indian context                             (ai/sections/culture.js)
+//   3. EXAMPLES  — few-shot demonstrations of the method      (ai/sections/examples.js)
+//   4. SAFETY    — always-on crisis principles + 24/7 lines   (ai/sections/safety.js)
+//   5. Memory    — profile, chapter summaries, weekly report  (per user)
+//   6. Situational — post-crisis / gap instructions           (per session)
+//   7. REMINDER    — the most-violated rules, restated last  (ai/sections/core.js)
+//   8. Per-turn safety protocol, when the risk assessment flags the turn
+//      (withTurnInstruction, appended last; see ai/safety/assess.js)
 //
-// The base prompt (sections 1–3) is fixed and cached.
-// Sections 4–5 are assembled fresh per request from the user's data.
+// Sections 1–4 are static (a cacheable prefix); the rest is assembled per request.
+// Design and evidence: docs/research/prompt-design.md, docs/research/crisis-response.md.
 
-const { PERSONA }        = require('./sections/persona');
-const { RULES }          = require('./sections/rules');
-const { CBT }            = require('./sections/cbt');
-const { PSYCHOANALYTIC } = require('./sections/psychoanalytic');
-const { HUMANISTIC }     = require('./sections/humanistic');
-const { RESEARCH }       = require('./sections/research');
-const { CULTURAL }       = require('./sections/cultural');
-const { EMOTIONS }       = require('./sections/emotions');
-const { CRISIS }         = require('./sections/crisis');
+const { CORE, REMINDER } = require('./sections/core');
+const { CULTURE }  = require('./sections/culture');
+const { EXAMPLES } = require('./sections/examples');
+const { SAFETY }   = require('./sections/safety');
 
-
-// ─── Base prompt — fixed, assembled once ──────────────────────────────────────
-// This is the unchanging foundation of Dr. Aria's identity and knowledge.
-// Cache this string — do not re-assemble it on every request.
-//
-// ORDER MATTERS for LLM attention:
-//   • PERSONA + RULES first  → highest weight, sets character and constraints
-//   • Knowledge library middle → clinical depth
-//   • CRISIS last             → highest recency weight, always fresh for safety
-
-const BASE_PROMPT = [
-    PERSONA,        // 1. Who she is — identity, voice, memory
-    RULES,          // 2. How she speaks — constraints, tone, edge cases (moved up)
-    CBT,            // 3. Cognitive behavioral knowledge
-    PSYCHOANALYTIC, // 4. Psychoanalytic / psychodynamic knowledge
-    HUMANISTIC,     // 5. Humanistic / existential knowledge
-    RESEARCH,       // 6. Evidence-based clinical principles + stages of change
-    CULTURAL,       // 7. India-specific cultural fluency (new)
-    EMOTIONS,       // 8. Specific emotion handling — anger, shame, guilt, etc. (new)
-    CRISIS          // 9. Crisis handling — always last, highest recency weight
-].join('\n\n---\n\n').trim();
+const BASE_PROMPT = [CORE, CULTURE, EXAMPLES, SAFETY].join('\n\n---\n\n');
 
 
 /**
@@ -96,6 +74,8 @@ const buildSystemPrompt = ({
     if (gapInstruction) {
         parts.push(`---\n\nRETURNING USER — GAP CONTEXT:\n\n${gapInstruction}`);
     }
+
+    parts.push(`---\n\n${REMINDER}`);
 
     return parts.join('\n\n').trim();
 };
@@ -168,8 +148,21 @@ const formatDateRange = (messageRange) => {
 };
 
 
+/**
+ * Appends a per-turn instruction (the safety protocol) after everything else,
+ * where it carries the most weight for this reply.
+ */
+const withTurnInstruction = (systemPrompt, instruction) =>
+    instruction ? `${systemPrompt}
+
+---
+
+${instruction}` : systemPrompt;
+
+
 module.exports = {
     BASE_PROMPT,
     buildSystemPrompt,
-    buildProfileBlock
+    buildProfileBlock,
+    withTurnInstruction
 };
