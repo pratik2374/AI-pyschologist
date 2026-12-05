@@ -69,7 +69,10 @@ export default function PrivacyPage() {
 
       <section>
         <h2>Keeping data</h2>
-        <p>We keep your data until you erase it or delete your account.</p>
+        <p>
+          We keep your data until you erase it or delete your account. Safety records are deleted automatically after 12 months.
+          We also keep anonymous monthly counts of how often support links were shown, with no link to any person.
+        </p>
       </section>
     </LegalPage>
   );

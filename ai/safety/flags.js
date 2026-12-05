@@ -14,6 +14,9 @@ const {
 
 const RISK_HISTORY_CAP = 50;
 
+// Matches the TTL index on CrisisFlag.createdAt.
+const FLAG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
+
 const flagsSince = (userId, windowMs, now) =>
     CrisisFlag
         .find({ userId, level: { $gte: FLAG_MIN_LEVEL }, createdAt: { $gte: new Date(now - windowMs) } })
@@ -48,6 +51,12 @@ const refreshProfileRisk = async (userId, newFlag, now = Date.now()) => {
     }
 
     await LongitudinalProfile.updateOne({ userId }, update, { upsert: true });
+
+    // Profile copies of old risk events expire with the flags themselves (12 months).
+    await LongitudinalProfile.updateOne(
+        { userId },
+        { $pull: { riskHistory: { date: { $lt: new Date(now - FLAG_RETENTION_MS) } } } }
+    );
 };
 
 /**

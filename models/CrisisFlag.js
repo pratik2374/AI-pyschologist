@@ -85,4 +85,8 @@ crisisFlagSchema.index({ userId: 1, createdAt: -1 });
 crisisFlagSchema.index({ userId: 1, level: 1 });
 crisisFlagSchema.index({ resolved: 1 });   // For future admin dashboard queries
 
+// Retention: flags are deleted automatically 12 months after creation (privacy notice,
+// /safety page). Keep FLAG_RETENTION_MS in ai/safety/flags.js in step.
+crisisFlagSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 });
+
 module.exports = mongoose.model("CrisisFlag", crisisFlagSchema, "crisis_flags");

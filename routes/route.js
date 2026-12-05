@@ -2,7 +2,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const route = express.Router();
 
-const { AuthN, isVisitor } = require("../middlewares/auth");
+const { AuthN, isVisitor, isAdmin } = require("../middlewares/auth");
 const { generateOTP, signup, login, logout, me, updateProfile, refreshToken } = require("../controllers/Auth");
 const { resetPasswordLink, resetPassword } = require("../controllers/resetpassword");
 const { pastHistory, currChat } = require("../controllers/ChatBotIntraction");
@@ -12,7 +12,7 @@ const {
     getEmergencyContact,
     deleteAccount
 } = require("../controllers/privacy");
-const { helplines, notifyContact } = require("../controllers/safety");
+const { helplines, notifyContact, safetyReport } = require("../controllers/safety");
 
 // ─── Rate limiters ─────────────────────────────────────────────────────────────
 // In development / test mode we relax limits significantly so the test suite
@@ -79,5 +79,6 @@ route.delete("/privacy/account",               AuthN, isVisitor, deleteAccount);
 // ─── Safety ────────────────────────────────────────────────────────────────────
 route.get("/safety/helplines",                                    helplines);   // public
 route.post("/safety/notify-contact",           AuthN, isVisitor, authLimiter, notifyContact);
+route.get("/safety/report",                    AuthN, isAdmin,               safetyReport);   // anonymous aggregates
 
 module.exports = route;

@@ -1,9 +1,11 @@
 // GET  /safety/helplines      — public; the always-on "Get help now" panel.
+// GET  /safety/report          — admin only; anonymous monthly safety counters.
 // POST /safety/notify-contact  — the user's own "Let them know" tap during an
 //                                imminent-risk moment in chat (ai/safety/trustedContact.js).
 
 const { notifyTrustedContact } = require('../ai/safety/trustedContact');
 const { selectHelplines }      = require('../ai/safety/helplines');
+const { monthlySafetyReport }  = require('../ai/safety/metrics');
 
 const REGIONS = ['IN', 'US'];
 
@@ -33,5 +35,15 @@ exports.notifyContact = async (req, res) => {
             success: false,
             message: "We couldn't send the message. Please call them or one of the helplines."
         });
+    }
+};
+
+
+exports.safetyReport = async (req, res) => {
+    try {
+        return res.status(200).json({ success: true, metrics: await monthlySafetyReport() });
+    } catch (err) {
+        console.error('[Safety] Report failed:', err.message);
+        return res.status(500).json({ success: false, message: 'Error building the safety report' });
     }
 };

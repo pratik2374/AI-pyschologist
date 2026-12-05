@@ -6,7 +6,8 @@
 //          policy.assess ▶ level + mode ▶ per-turn instruction + UI display
 
 const { screenForRisk }   = require('./screen');
-const { classifyRisk }    = require('./classifier');
+const { classifyRisk, FAILSAFE } = require('./classifier');
+const { countSafetyEvent } = require('./metrics');
 const { turnInstruction } = require('./instructions');
 const { assess, displayFor, signalType } = require('./policy');
 const { loadEpisode, recordFlag } = require('./flags');
@@ -43,13 +44,20 @@ const hasTrustedContact = (user) =>
 /**
  * @param {{ user: Object, userMsg: string, messages: Array }} input — messages end with the user's latest message
  */
-const assessTurn = async ({ user, userMsg, messages }) =>
-    assessWith({
+const assessTurn = async ({ user, userMsg, messages }) => {
+    const assessment = await assessWith({
         userMsg,
         messages,
         episode: await loadEpisode(user._id),
         hasTrustedContact: hasTrustedContact(user)
     });
+
+    // Anonymous counters: fallbacks reveal a classifier outage; referrals feed reporting.
+    if (assessment.classification === FAILSAFE) countSafetyEvent('classifier_failsafe', assessment.level);
+    if (assessment.display) countSafetyEvent(`referral_${assessment.display}`, assessment.level);
+
+    return assessment;
+};
 
 /** Persists the turn's risk (no-op below the flag threshold or for helper mode). */
 const recordTurnRisk = ({ userId, messageId, assessment }) => {
