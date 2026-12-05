@@ -63,7 +63,7 @@ route.put("/auth/profile",            AuthN, isVisitor,             updateProfil
 
 // ─── Password reset ────────────────────────────────────────────────────────────
 route.post("/auth/forgot-password",   authLimiter, resetPasswordLink);
-route.post("/auth/reset-password/:token",          resetPassword);
+route.post("/auth/reset-password/:token", authLimiter, resetPassword);
 
 // ─── Chat (protected) ──────────────────────────────────────────────────────────
 route.get("/chat/history",            AuthN, isVisitor,             pastHistory);

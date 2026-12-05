@@ -5,12 +5,14 @@ const jwt       = require("jsonwebtoken");
 const otpGenerator = require("otp-generator");
 const { sendmail } = require("../utils/mailsender");
 const { generateUserKey, encryptUserKey, isMasterKeyConfigured } = require("../utils/encryption");
+const { verifySession } = require("../middlewares/auth");
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const JWT_EXPIRY     = "7d";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;   // 7 days in ms
 const ONE_DAY_MS     = 24 * 60 * 60 * 1000;
 const MIN_PASSWORD_LENGTH = 8;
+exports.MIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
 
 const cookieOptions = {
     expires:  new Date(Date.now() + COOKIE_MAX_AGE),
@@ -315,7 +317,11 @@ exports.refreshToken = async (req, res) => {
             return res.status(401).json({ success: false, message: "No token found" });
         }
 
-        const decoded = jwt.verify(token, process.env.SECRET_KEY);
+        // Same checks as AuthN — a revoked session must not be renewable.
+        const decoded = await verifySession(token);
+        if (!decoded) {
+            return res.status(401).json({ success: false, message: "Invalid or expired token" });
+        }
 
         const msUntilExpiry = (decoded.exp * 1000) - Date.now();
 
@@ -337,7 +343,6 @@ exports.refreshToken = async (req, res) => {
         }).json({ success: true, refreshed: true, message: "Token refreshed" });
 
     } catch (err) {
-        // Expired or tampered token — force re-login
-        return res.status(401).json({ success: false, message: "Invalid or expired token" });
+        return res.status(500).json({ success: false, message: "Error refreshing session" });
     }
 };

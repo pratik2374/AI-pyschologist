@@ -103,12 +103,19 @@ const userSchema = new mongoose.Schema(
         },
 
         // ─── Password reset ────────────────────────────────────────────────────
+        // SHA-256 of the emailed token — the raw token is never stored.
         resetPasswordToken: {
             type: String
         },
 
         resetPasswordExpiry: {
             type: Date
+        },
+
+        // Sessions issued before this instant are rejected (see middlewares/auth.js).
+        passwordChangedAt: {
+            type: Date,
+            default: null
         }
     },
     { timestamps: true }
@@ -118,5 +125,8 @@ const userSchema = new mongoose.Schema(
 // Note: email uniqueness is declared in the field definition above (unique: true)
 // so we do not repeat it here to avoid Mongoose duplicate-index warnings.
 userSchema.index({ role: 1 });
+
+// Password reset looks users up by token hash; sparse because almost no user has one.
+userSchema.index({ resetPasswordToken: 1 }, { sparse: true });
 
 module.exports = mongoose.model("User", userSchema);

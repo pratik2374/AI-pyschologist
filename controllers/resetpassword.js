@@ -1,40 +1,44 @@
 const crypto = require("crypto");
-const User   = require("../models/User");
 const bcrypt = require("bcrypt");
+const User   = require("../models/User");
 const { sendmail } = require("../utils/mailsender");
+const { appUrl }   = require("../config/env");
+const { MIN_PASSWORD_LENGTH } = require("./Auth");
+
+const RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
+const GENERIC_SENT_MESSAGE = "If an account with that email exists, a reset link has been sent";
+
+// Only the hash is stored, so a database leak does not expose usable reset links.
+const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 
 
 // ─── Send reset password link ──────────────────────────────────────────────────
 exports.resetPasswordLink = async (req, res) => {
     try {
-        const { email } = req.body;
+        const email = req.body?.email?.trim().toLowerCase();
 
         if (!email) {
-            return res.status(400).json({
-                success: false,
-                message: "Email address is required"
-            });
+            return res.status(400).json({ success: false, message: "Email address is required" });
         }
 
-        const user = await User.findOne({ email });
+        const user = await User.findOne({ email }).select("_id").lean();
 
-        // Generic response — don't reveal whether the account exists
+        // Same response whether or not the account exists
         if (!user) {
-            return res.status(200).json({
-                success: true,
-                message: "If an account with that email exists, a reset link has been sent"
-            });
+            return res.status(200).json({ success: true, message: GENERIC_SENT_MESSAGE });
         }
 
-        const token = crypto.randomUUID();
-        const expiryTime = Date.now() + 10 * 60 * 1000; // 10 minutes
+        const token = crypto.randomBytes(32).toString("hex");
 
-        await user.updateOne({
-            resetPasswordToken: token,
-            resetPasswordExpiry: expiryTime
-        });
+        await User.updateOne(
+            { _id: user._id },
+            {
+                resetPasswordToken:  hashToken(token),
+                resetPasswordExpiry: new Date(Date.now() + RESET_TOKEN_TTL_MS)
+            }
+        );
 
-        const resetUrl = `${process.env.FRONTEND_URL}/reset-password/${token}`;
+        const resetUrl = `${appUrl()}/reset-password/${token}`;
 
         await sendmail(
             email,
@@ -49,16 +53,11 @@ exports.resetPasswordLink = async (req, res) => {
             </p>`
         );
 
-        return res.status(200).json({
-            success: true,
-            message: "If an account with that email exists, a reset link has been sent"
-        });
+        return res.status(200).json({ success: true, message: GENERIC_SENT_MESSAGE });
 
     } catch (err) {
-        return res.status(500).json({
-            success: false,
-            message: "Error occurred while sending reset link"
-        });
+        console.error("[ResetPassword] Failed to send reset link:", err.message);
+        return res.status(500).json({ success: false, message: "Error occurred while sending reset link" });
     }
 };
 
@@ -67,58 +66,48 @@ exports.resetPasswordLink = async (req, res) => {
 exports.resetPassword = async (req, res) => {
     try {
         const { token } = req.params;
-        const { newPassword, confirmPassword } = req.body;
+        const { newPassword, confirmPassword } = req.body ?? {};
 
-        if (!newPassword || !confirmPassword) {
-            return res.status(400).json({
-                success: false,
-                message: "Both password fields are required"
-            });
+        if (typeof newPassword !== "string" || typeof confirmPassword !== "string" || !newPassword) {
+            return res.status(400).json({ success: false, message: "Both password fields are required" });
         }
 
         if (newPassword !== confirmPassword) {
-            return res.status(400).json({
-                success: false,
-                message: "Passwords do not match"
-            });
+            return res.status(400).json({ success: false, message: "Passwords do not match" });
         }
 
-        const user = await User.findOne({ resetPasswordToken: token });
-
-        if (!user) {
+        if (newPassword.length < MIN_PASSWORD_LENGTH) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid or expired reset link"
-            });
-        }
-
-        if (user.resetPasswordExpiry < Date.now()) {
-            await user.updateOne({
-                $unset: { resetPasswordToken: "", resetPasswordExpiry: "" }
-            });
-
-            return res.status(400).json({
-                success: false,
-                message: "Reset link has expired. Please request a new one."
+                message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
             });
         }
 
         const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-        await user.updateOne({
-            $set: { password: hashedPassword },
-            $unset: { resetPasswordToken: "", resetPasswordExpiry: "" }
-        });
+        // Atomic consume: a token can only ever be used once, even under concurrent requests.
+        const user = await User.findOneAndUpdate(
+            {
+                resetPasswordToken:  hashToken(token),
+                resetPasswordExpiry: { $gt: new Date() }
+            },
+            {
+                $set:   { password: hashedPassword, passwordChangedAt: new Date() },
+                $unset: { resetPasswordToken: "", resetPasswordExpiry: "" }
+            }
+        ).select("_id").lean();
 
-        return res.status(200).json({
-            success: true,
-            message: "Password reset successfully"
-        });
+        if (!user) {
+            return res.status(400).json({
+                success: false,
+                message: "This reset link is invalid or has expired. Please request a new one."
+            });
+        }
+
+        return res.status(200).json({ success: true, message: "Password reset successfully" });
 
     } catch (err) {
-        return res.status(500).json({
-            success: false,
-            message: "Error occurred while resetting password"
-        });
+        console.error("[ResetPassword] Failed to reset password:", err.message);
+        return res.status(500).json({ success: false, message: "Error occurred while resetting password" });
     }
 };
