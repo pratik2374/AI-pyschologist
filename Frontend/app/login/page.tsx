@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { Feather } from 'lucide-react';
-import axios from 'axios';
+import { errorMessage, login } from '@/lib/api';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -14,19 +15,15 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       setLoading(true);
       setError('');
-      await axios.post(`${apiUrl}/auth/login`, formData, {
-        withCredentials: true
-      });
+      await login(formData.email, formData.password);
       router.push('/chat');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Invalid credentials.');
+    } catch (err) {
+      setError(errorMessage(err, 'Invalid credentials.'));
     } finally {
       setLoading(false);
     }
@@ -51,6 +48,7 @@ export default function LoginScreen() {
           <div className="space-y-6">
             <input 
               type="email" 
+              aria-label="Email"
               placeholder="Your Email" 
               value={formData.email}
               onChange={e => setFormData({...formData, email: e.target.value})}
@@ -59,6 +57,7 @@ export default function LoginScreen() {
             />
             <input 
               type="password" 
+              aria-label="Password"
               placeholder="Your Password" 
               value={formData.password}
               onChange={e => setFormData({...formData, password: e.target.value})}
@@ -75,7 +74,13 @@ export default function LoginScreen() {
             {loading ? "Entering..." : "Enter"} <Feather className="w-4 h-4 ml-2 opacity-50" />
           </button>
           
-          <div className="text-center mt-6">
+          <div className="text-center mt-6 flex flex-col items-center gap-4">
+            <Link
+              href="/forgot-password"
+              className="text-xs text-[#8A9386] hover:text-[#5C7060] uppercase tracking-widest transition-colors"
+            >
+              Forgot password?
+            </Link>
             <button 
               type="button"
               onClick={() => router.push('/')}

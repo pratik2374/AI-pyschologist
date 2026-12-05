@@ -5,10 +5,11 @@ import { Leaf } from 'lucide-react';
 import { useChat } from '@/hooks/useChat';
 import MessageBubble from '@/components/ui/MessageBubble';
 import TypingIndicator from '@/components/ui/TypingIndicator';
+import SoftCrisisBanner from '@/components/SoftCrisisBanner';
 
 
 export default function TherapyRoom() {
-  const { messages, input, setInput, isTyping, sendMessage, fetchHistory } = useChat();
+  const { messages, input, setInput, isTyping, safety, dismissSafety, sendMessage, fetchHistory } = useChat();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Fetch history on mount
@@ -24,7 +25,7 @@ export default function TherapyRoom() {
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    sendMessage(); // Defaults to Mode A for standard usage. Can pull mode from context if needed.
+    sendMessage();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -56,12 +57,12 @@ export default function TherapyRoom() {
         <div className="w-full max-w-3xl mx-auto px-6 space-y-16 pb-48 pt-24">
         {messages.length === 0 && !isTyping && (
           <div className="flex items-center justify-center h-full">
-            <span className="text-sm text-[#A39E93] italic font-serif">It's quiet in here...</span>
+            <span className="text-sm text-[#A39E93] italic font-serif">It&apos;s quiet in here...</span>
           </div>
         )}
         
         {messages.map((m) => (
-          <MessageBubble key={m.id} role={m.role} content={m.content} />
+          <MessageBubble key={m.id} role={m.role} content={m.content} isError={m.isError} />
         ))}
 
         {isTyping && <TypingIndicator />}
@@ -70,8 +71,13 @@ export default function TherapyRoom() {
         </div>
       </div>
 
-      {/* Input Area - Journal entry style */}
-      <div className="fixed bottom-8 md:bottom-12 left-0 w-full px-4 md:px-6 flex justify-center z-20 pointer-events-none">
+      {/* Input Area - Journal entry style; the safety banner stacks above it, never over it */}
+      <div className="fixed bottom-8 md:bottom-12 left-0 w-full px-4 md:px-6 flex flex-col items-center gap-3 z-20 pointer-events-none">
+        {safety && (
+          <div className="w-full max-w-3xl pointer-events-auto">
+            <SoftCrisisBanner alert={safety} onDismiss={dismissSafety} />
+          </div>
+        )}
         <div className="w-full max-w-3xl bg-white/40 backdrop-blur-2xl rounded-[2rem] p-3 shadow-[0_10px_40px_rgb(0,0,0,0.03)] border border-white/60 pointer-events-auto transition-all focus-within:bg-white/80 focus-within:shadow-[0_10px_40px_rgb(0,0,0,0.06)]">
           <form onSubmit={handleSubmit} className="flex items-center gap-2">
             <textarea 

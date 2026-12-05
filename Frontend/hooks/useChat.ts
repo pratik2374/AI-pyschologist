@@ -1,22 +1,28 @@
-"use useState, useEffect, useRef";
+"use client";
 
 import { useState, useRef, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { createParser } from 'eventsource-parser';
+import { useCurrentUser } from '@/components/AuthGuard';
+import { API_URL, ApiError, errorMessage, getChatHistory, toApiError, type SafetyAlert } from '@/lib/api';
 
 export type Message = {
   id: string;
   role: 'user' | 'aria';
   content: string;
+  isError?: boolean;
 };
 
+const UNAVAILABLE = 'Dr. Aria is unavailable right now. Please try again in a moment.';
+
 export function useChat() {
+  const router = useRouter();
+  const { user } = useCurrentUser();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [mode, setMode] = useState<'A'|'B'>('A');
+  const [safety, setSafety] = useState<SafetyAlert | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
   const appendMessage = useCallback((msg: Message) => {
     setMessages(prev => [...prev, msg]);
@@ -32,23 +38,11 @@ export function useChat() {
 
   const fetchHistory = async () => {
     try {
-      const res = await fetch(`${apiUrl}/chat/history`, {
-        credentials: 'include',
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.messages) {
-          const formatted = data.messages.map((m: any) => ({
-            id: m._id,
-            role: m.role,
-            content: m.content
-          }));
-          setMessages(formatted);
-          if (data.encryptionMode) setMode(data.encryptionMode);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to fetch history", e);
+      const { messages } = await getChatHistory();
+      setMessages(messages.map(m => ({ id: m._id, role: m.role, content: m.content })));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) router.replace('/login');
+      else console.error('Failed to fetch history', err);
     }
   };
 
@@ -60,17 +54,30 @@ export function useChat() {
     setInput('');
     setIsTyping(true);
 
-    let ariaMsgId = (Date.now() + 1).toString();
+    const ariaMsgId = (Date.now() + 1).toString();
     appendMessage({ id: ariaMsgId, role: 'aria', content: '' });
+
+    const showError = (text: string) => {
+      setMessages(prev => prev.map(m => (m.id === ariaMsgId ? { ...m, content: text, isError: true } : m)));
+    };
 
     abortControllerRef.current = new AbortController();
 
     try {
-      const payload = mode === 'A' 
+      // Mode B: the server requires the context to end with this user message, and
+      // the message is not yet encrypted client-side. See "Decision needed: Mode B"
+      // in docs/superpowers/plans/2026-11-21-00-overview.md.
+      const payload = user.encryptionMode === 'A'
         ? { message: userMsg.content }
-        : { encryptedMessage: userMsg.content, conversationContext: messages.concat(userMsg) }; // Mode B handles via client, simplified here.
+        : {
+            encryptedMessage: userMsg.content,
+            conversationContext: messages
+              .filter(m => !m.isError)
+              .concat(userMsg)
+              .map(m => ({ role: m.role === 'aria' ? 'assistant' : 'user', content: m.content })),
+          };
 
-      const res = await fetch(`${apiUrl}/chat`, {
+      const res = await fetch(`${API_URL}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -79,29 +86,34 @@ export function useChat() {
       });
 
       if (!res.ok) {
-        throw new Error('Failed to send message');
+        const err = await toApiError(res, UNAVAILABLE);
+        if (err.status === 401) {
+          router.replace('/login');
+          return;
+        }
+        throw err;
       }
 
       if (!res.body) return;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      
+
       const parser = createParser({
         onEvent: (event) => {
           try {
             const data = JSON.parse(event.data);
             if (data.type === 'chunk') {
-              setMessages(prev => prev.map(m => 
+              setMessages(prev => prev.map(m =>
                 m.id === ariaMsgId ? { ...m, content: m.content + data.content } : m
               ));
             } else if (data.type === 'done') {
-              setIsTyping(false);
               if (data.opener) {
-                // Handle Mode B opener
-                appendMessage({ id: (Date.now()+2).toString(), role: 'aria', content: data.opener });
+                appendMessage({ id: (Date.now() + 2).toString(), role: 'aria', content: data.opener });
               }
+            } else if (data.type === 'safety') {
+              setSafety(data);
             } else if (data.type === 'error') {
-              setIsTyping(false);
+              showError(data.message || UNAVAILABLE);
             }
           } catch (e) {
             console.error('SSE JSON parse error', e);
@@ -114,12 +126,13 @@ export function useChat() {
         if (done) break;
         parser.feed(decoder.decode(value, { stream: true }));
       }
-      
-      setIsTyping(false);
-    } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        console.error('Stream error:', error);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setMessages(prev => prev.filter(m => m.id !== ariaMsgId || m.content));
+      } else {
+        showError(errorMessage(error, UNAVAILABLE));
       }
+    } finally {
       setIsTyping(false);
     }
   };
@@ -130,6 +143,8 @@ export function useChat() {
     input,
     setInput,
     isTyping,
+    safety,
+    dismissSafety: () => setSafety(null),
     sendMessage,
     stopConversation,
     fetchHistory

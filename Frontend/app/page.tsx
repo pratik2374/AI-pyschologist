@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Wind, EyeOff, Feather } from 'lucide-react';
-import axios from 'axios';
+import { errorMessage, requestOtp, signup, type EncryptionMode } from '@/lib/api';
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -13,13 +13,11 @@ export default function OnboardingScreen() {
     preferredName: '',
     email: '',
     password: '',
-    encryptionMode: 'A',
+    encryptionMode: 'A' as EncryptionMode,
     otp: ''
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
   useEffect(() => {
     if (step === 0) {
@@ -36,10 +34,10 @@ export default function OnboardingScreen() {
       }
       setLoading(true);
       setError('');
-      await axios.post(`${apiUrl}/auth/generate-otp`, { email: formData.email });
+      await requestOtp(formData.email);
       setStep(4); // Move to OTP step
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to send OTP.');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to send OTP.'));
     } finally {
       setLoading(false);
     }
@@ -54,21 +52,17 @@ export default function OnboardingScreen() {
       setLoading(true);
       setError('');
       
-      const payload = {
+      await signup({
         name: formData.name,
         preferredName: formData.preferredName || formData.name,
         email: formData.email,
         password: formData.password,
         otp: formData.otp,
         encryptionMode: formData.encryptionMode
-      };
-      
-      await axios.post(`${apiUrl}/auth/signup`, payload, {
-        withCredentials: true
       });
       router.push('/chat');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to create account.');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create account.'));
     } finally {
       setLoading(false);
     }
@@ -89,7 +83,7 @@ export default function OnboardingScreen() {
         {step > 0 && (
           <div className="text-center mb-16">
             <h1 className="text-4xl font-serif text-[#3A423C] tracking-wide mb-3">Aria</h1>
-            <p className="text-[#6B7567] text-xs tracking-[0.2em] uppercase">I'm here to listen</p>
+            <p className="text-[#6B7567] text-xs tracking-[0.2em] uppercase">I&apos;m here to listen</p>
           </div>
         )}
 
@@ -213,7 +207,7 @@ export default function OnboardingScreen() {
         {step === 4 && (
           <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-1000">
             <div className="text-center space-y-3">
-              <h2 className="text-2xl font-serif text-[#3A423C]">Verify It's You</h2>
+              <h2 className="text-2xl font-serif text-[#3A423C]">Verify It&apos;s You</h2>
               <p className="text-[#6B7567] text-sm">Please enter the 6-digit code sent to your email.</p>
             </div>
             
