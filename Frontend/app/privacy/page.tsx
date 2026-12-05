@@ -14,8 +14,8 @@ export default function PrivacyPage() {
           <li>Account details: your name, email, a hashed password and your age at sign-up (not your date of birth).</li>
           <li>Your conversations with Dr. Aria.</li>
           <li>
-            Insights derived from them so Dr. Aria can remember you: recurring themes, a mood score, a short profile, and safety
-            records (a risk level and time) when a message suggests you may be at risk.
+            In continuous-thread mode, insights derived from them so Dr. Aria can remember you: recurring themes, a mood score
+            and a short profile. In both modes, a safety record (risk level and time) when a message suggests you may be at risk.
           </li>
           <li>Optionally, a trusted person&apos;s name, phone and email, if you add one.</li>
         </ul>
@@ -31,8 +31,10 @@ export default function PrivacyPage() {
           </li>
           <li>Numbers we need to look things up — risk level, mood score, dates — are stored without encryption.</li>
           <li>
-            Private mode: this mode is being rebuilt so that your conversations are kept only on your device. Until that ships,
-            messages you send in private mode are stored on our servers without encryption.
+            Private mode: your conversations are encrypted with a key that never leaves your browser and are stored only on that
+            device. Our servers keep no message content and no profile — only a risk level, signal type and time when a message
+            suggests you may be at risk. Dr. Aria still sees each message while writing its reply. Clearing your browser&apos;s
+            data erases your private history.
           </li>
         </ul>
       </section>

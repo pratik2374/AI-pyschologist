@@ -75,7 +75,7 @@ const recordFlag = async ({ userId, messageId, level, context, signalType, sourc
 
     const flag = await CrisisFlag.create({ userId, messageId, level, context: note, signalType, source });
     await Promise.all([
-        Message.updateOne({ _id: messageId }, { crisisDetected: true }),
+        messageId && Message.updateOne({ _id: messageId }, { crisisDetected: true }),
         refreshProfileRisk(userId, flag)
     ]);
     return flag;

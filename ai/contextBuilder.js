@@ -26,20 +26,29 @@ const { recentRisk }                                          = require('./safet
 const { profileRiskLevel, shouldInjectPostCrisis }            = require('./safety/policy');
 
 
+// Mode B long-term memory lives on the device; only the most recent summaries, each
+// capped, are accepted for this one reply.
+const fromDevice = (summaries) => (Array.isArray(summaries) ? summaries : [])
+    .filter(summary => typeof summary === 'string' && summary.trim())
+    .slice(-CHAPTER_LIMIT)
+    .map((summary, i) => ({ chapterNumber: i + 1, summary: summary.slice(0, 2000) }));
+
+
 /**
- * Builds the full context for a single Groq request.
- * All DB fetches run in parallel for minimal latency.
+ * Builds the full context for a single reply. All DB fetches run in parallel.
  *
  * @param {string|ObjectId} userId
+ * @param {{ deviceChapters?: string[] }} [options] — Mode B: chapter summaries kept on the user's device
  * @returns {Object} {
  *   systemPrompt   — complete assembled system prompt
- *   messages       — recent messages in Groq format (does NOT include current msg)
+ *   messages       — recent stored messages (Mode A; does NOT include the current one)
  *   user           — User document (lean)
+ *   vault          — Mode A: seals/opens this user's content; null for Mode B
  *   gapMs          — milliseconds since last message, null if first ever
  *   isFirstSession — true if user.firstSession === true (no messages yet)
  * }
  */
-const buildContext = async (userId) => {
+const buildContext = async (userId, { deviceChapters = [] } = {}) => {
 
     // ── Parallel DB fetches ──────────────────────────────────────────────────────
     const [
@@ -124,7 +133,7 @@ const buildContext = async (userId) => {
     // ── System prompt assembly ───────────────────────────────────────────────────
     const systemPrompt = buildSystemPrompt({
         profile:           profileWithRisk,
-        chapterSummaries:  openedChapters,
+        chapterSummaries:  user?.encryptionMode === 'B' ? fromDevice(deviceChapters) : openedChapters,
         weeklyReport:      vault && latestReport ? vault.open(latestReport.contextSummary) : null,
         gapInstruction,
         crisisInstruction

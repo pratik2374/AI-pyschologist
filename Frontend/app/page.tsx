@@ -195,7 +195,7 @@ export default function OnboardingScreen() {
                   </div>
                 </div>
                 <p className="text-[#6B7567] text-sm leading-relaxed pr-4">
-                  I will remember our past conversations, allowing me to understand your journey over time and reflect on your growth.
+                  I will remember our past conversations, encrypted on our servers, so I can understand your journey over time and reflect on your growth.
                 </p>
               </div>
 
@@ -211,11 +211,11 @@ export default function OnboardingScreen() {
                 <div className="flex justify-between items-start mb-4">
                   <div className="flex items-center gap-3">
                     <EyeOff className={`w-5 h-5 ${formData.encryptionMode === 'B' ? 'text-[#3A423C]' : 'text-[#8A9386]'}`} />
-                    <h3 className="font-serif text-lg text-[#3A423C]">The Present Moment</h3>
+                    <h3 className="font-serif text-lg text-[#3A423C]">Private to This Device</h3>
                   </div>
                 </div>
                 <p className="text-[#6B7567] text-sm leading-relaxed pr-4">
-                  A blank slate every time. I forget everything the moment you leave. Pure confidentiality, just for today.
+                  Encrypted and kept only in this browser. Our servers keep nothing you write, though I still read each message to reply. Clearing this browser&apos;s data erases your history.
                 </p>
               </div>
             </div>

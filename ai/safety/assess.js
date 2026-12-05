@@ -42,14 +42,16 @@ const hasTrustedContact = (user) =>
     user?.encryptionMode === 'A' && Boolean(user?.emergencyContactEncrypted) && Boolean(user?.emergencyContactConsentAt);
 
 /**
- * @param {{ user: Object, userMsg: string, messages: Array }} input — messages end with the user's latest message
+ * @param {{ user: Object, userMsg: string, messages: Array, deviceTrustedContact?: boolean }} input
+ *   messages end with the user's latest message; deviceTrustedContact — Mode B: the device
+ *   holds a trusted contact the user agreed to be offered
  */
-const assessTurn = async ({ user, userMsg, messages }) => {
+const assessTurn = async ({ user, userMsg, messages, deviceTrustedContact = false }) => {
     const assessment = await assessWith({
         userMsg,
         messages,
         episode: await loadEpisode(user._id),
-        hasTrustedContact: hasTrustedContact(user)
+        hasTrustedContact: user.encryptionMode === 'B' ? deviceTrustedContact : hasTrustedContact(user)
     });
 
     // Anonymous counters: fallbacks reveal a classifier outage; referrals feed reporting.

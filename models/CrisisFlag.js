@@ -13,11 +13,11 @@ const crisisFlagSchema = new mongoose.Schema(
             required: true
         },
 
-        // The specific message that triggered this flag
+        // The message that triggered this flag; null in Mode B, where no message is stored
         messageId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Message",
-            required: true
+            default: null
         },
 
         // ─── Risk level ────────────────────────────────────────────────────────

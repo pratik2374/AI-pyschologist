@@ -150,4 +150,4 @@ const extractDominantEmotion = (messages) => {
 };
 
 
-module.exports = { compressIfNeeded };
+module.exports = { compressIfNeeded, buildCompressionPrompt };

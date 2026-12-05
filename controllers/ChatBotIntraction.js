@@ -1,207 +1,119 @@
 // Chat Controller
 //
-// GET  /chat/history — returns messages for the authenticated user
-//                      Mode A: decrypted (server has key)
-//                      Mode B: returns ciphertext blobs only — client decrypts
+// GET  /chat/history    Mode A: the stored conversation, opened with the user's key.
+//                       Mode B (private): the server stores no conversation — always empty.
 //
-// POST /chat         — SSE streaming endpoint
+// POST /chat            SSE stream of Dr. Aria's reply.
+//   Mode A body: { message }
+//     History comes from the database; the user message and the reply are sealed
+//     with the user's key and stored.
+//   Mode B body: { conversationContext: [{role, content}], memory?: string[], hasTrustedContact?: boolean }
+//     The device sends the recent conversation (ending with the new message) and its
+//     own chapter summaries. They are used in memory for this reply only; the server
+//     stores no message content — only a crisis level and time when a turn is risky.
 //
-//   Mode A flow:
-//     client sends:  { message: "plaintext" }
-//     server builds context from DB (decrypts in RAM), calls Groq, streams response
-//     server saves:  both messages encrypted in DB
+// POST /chat/summarize  Mode B only: summarises a block of device-held messages into a
+//                       chapter that is returned to the device. Nothing is stored.
 //
-//   Mode B flow:
-//     client sends:  { encryptedMessage: "ciphertext", conversationContext: [{role, content}] }
-//       - encryptedMessage  = the user's message encrypted client-side (stored as audit trail)
-//       - conversationContext = recent decrypted history — used for this request only, never persisted
-//     server:  stores encryptedMessage ciphertext, builds Groq context from conversationContext
-//              streams response as plaintext (client encrypts before storing in IndexedDB)
-//              observer runs on in-RAM plaintext only — stores derived insights, no raw text
-//     server saves:  user ciphertext only (no aria response — client holds it)
+// SSE events: chunk · safety (crisis referral) · done (with the opener on a Mode B
+// first session) · error
 
 const Message           = require('../models/Message');
 const User              = require('../models/User');
 const { buildContext }  = require('../ai/contextBuilder');
-const { streamTherapistResponse } = require('../ai/groq');
+const { streamTherapistResponse, runCompression } = require('../ai/groq');
 const { firstSessionOpener }      = require('../ai/openers');
 const { runObserverAsync, OBSERVER_CHUNK_SIZE } = require('../ai/observer');
-const { compressIfNeeded } = require('../ai/chapterCompressor');
+const { compressIfNeeded, buildCompressionPrompt } = require('../ai/chapterCompressor');
 const { assessTurn, recordTurnRisk } = require('../ai/safety/assess');
 const { trustedContactSummary } = require('../ai/safety/trustedContact');
 const { selectHelplines, emergencyLine } = require('../ai/safety/helplines');
 const { withTurnInstruction } = require('../ai/prompt');
+const { readThreadTurn, readPrivateTurn, readSummaryRequest } = require('./chatRequest');
+
+const UNAVAILABLE = 'Dr. Aria is unavailable right now. Please try again in a moment.';
+const sse = (res, payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
 
 
 // ─── Past History ──────────────────────────────────────────────────────────────
 
-/**
- * GET /chat/history
- *
- * Mode A: returns decrypted messages (server decrypts in RAM here)
- * Mode B: returns raw ciphertext blobs — client decrypts locally
- *         (server cannot decrypt Mode B content — that is the point)
- */
 exports.pastHistory = async (req, res) => {
     try {
-        const userId  = req.decoded?.userid;
-        const context = await buildContext(userId);
-        const { user, vault } = context;
+        const userId = req.decoded?.userid;
+        const { user, vault } = await buildContext(userId);
 
-        const rawMessages = await Message
-            .find({ userId })
-            .sort({ createdAt: 1 })
-            .lean();
+        // Private mode keeps the conversation on the device only.
+        if (user?.encryptionMode === 'B') {
+            return res.status(200).json({ success: true, messages: [], encryptionMode: 'B' });
+        }
 
-        // Mode A — opened with the user's key (throws on tampering rather than leaking ciphertext)
-        const messages = vault
-            ? rawMessages.map(msg => ({ ...msg, content: vault.open(msg.content) }))
-            : rawMessages;
+        const stored = await Message.find({ userId }).sort({ createdAt: 1 }).lean();
 
         return res.status(200).json({
             success:  true,
-            message:  'Past chat history retrieved',
-            messages,
-            encryptionMode: user?.encryptionMode || 'A'
+            messages: stored.map(msg => ({ ...msg, content: vault.open(msg.content) })),
+            encryptionMode: 'A'
         });
 
     } catch (err) {
-        return res.status(500).json({
-            success: false,
-            message: 'Error fetching chat history'
-        });
+        console.error('[Chat] History failed:', err.message);
+        return res.status(500).json({ success: false, message: 'Error fetching chat history' });
     }
 };
 
 
 // ─── Current Chat (SSE streaming) ─────────────────────────────────────────────
 
-/**
- * POST /chat
- *
- * Mode A body: { message: string }
- * Mode B body: { encryptedMessage: string, conversationContext: [{role, content}] }
- *
- * SSE events:
- *   data: {"type":"chunk","content":"..."}
- *   data: {"type":"done"}
- *   data: {"type":"error","message":"..."}
- */
 exports.currChat = async (req, res) => {
     const userId = req.decoded?.userid;
 
     try {
-        // ── Identify mode and extract payload ─────────────────────────────────
-        const context = await buildContext(userId);
+        const context = await buildContext(userId, { deviceChapters: req.body?.memory });
         const { user, isFirstSession, gapMs, vault, systemPrompt } = context;
-        const isModeb = user?.encryptionMode === 'B';
+        const isPrivate = user?.encryptionMode === 'B';
 
-        // ── Extract and validate message ──────────────────────────────────────
-        let userMsg          = null;   // plaintext — used for Groq + observer (never persisted)
-        let contentToStore   = null;   // what actually goes into MongoDB
+        const turn = isPrivate ? readPrivateTurn(req.body) : readThreadTurn(req.body);
+        if (turn.error) return res.status(400).json({ success: false, message: turn.error });
+        const { userMsg } = turn;
 
-        if (isModeb) {
-            // Mode B: client sends encrypted ciphertext + decrypted context separately
-            const encryptedMessage    = req.body?.encryptedMessage;
-            const conversationContext = req.body?.conversationContext;
-
-            if (!encryptedMessage) {
-                return res.status(400).json({ success: false, message: 'encryptedMessage is required for Mode B' });
-            }
-
-            if (!Array.isArray(conversationContext)) {
-                return res.status(400).json({ success: false, message: 'conversationContext array is required for Mode B' });
-            }
-
-            // We only store the ciphertext — we never see the plaintext in Mode B
-            // The conversationContext is used in RAM for this request only
-            contentToStore = encryptedMessage;
-
-            // For Groq we use the client-supplied context — override context.messages
-            // Validate and sanitize: only allow role: user/assistant, string content
-            context.messages = conversationContext
-                .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-                .slice(-30)   // cap at 30 to prevent context stuffing
-                .map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
-
-            // The client sends the latest user message as the last context entry.
-            if (context.messages.at(-1)?.role !== 'user') {
-                return res.status(400).json({ success: false, message: "conversationContext must end with the user's message" });
-            }
-
-            // Plaintext of the latest message, in RAM only — used for the risk screen.
-            userMsg = context.messages.at(-1).content;
-
-        } else {
-            // Mode A: client sends plaintext
-            userMsg = req.body?.message?.trim();
-
-            if (!userMsg) {
-                return res.status(400).json({ success: false, message: 'message is required' });
-            }
-
-            if (userMsg.length > 4000) {
-                return res.status(400).json({ success: false, message: 'Message too long (max 4000 characters)' });
-            }
-
-            // Sealed with the user's key; an encryption failure fails the request.
-            contentToStore = vault.seal(userMsg);
+        // ── Store the turn (Mode A only, sealed) ───────────────────────────────
+        // A first-ever Mode A session stores the opener as the first message; a Mode B
+        // device receives it in the `done` event instead.
+        if (isFirstSession && !isPrivate) {
+            const opener = firstSessionOpener(user?.preferredName || null);
+            await Message.create({ userId, role: 'aria', content: vault.seal(opener) });
+            context.messages.unshift({ role: 'assistant', content: opener });
         }
 
-        // ── Calculate gap duration ─────────────────────────────────────────────
-        const gapDuration = user?.lastSeenAt ? gapMs : null;
-
-        // ── Handle first-ever session ──────────────────────────────────────────
-        if (isFirstSession) {
-            const openerText = firstSessionOpener(user?.preferredName || null);
-
-            if (!isModeb) {
-                // Mode A: save opener to DB encrypted
-                await Message.create({
-                    userId,
-                    role:    'aria',
-                    content: vault.seal(openerText)
-                });
-                context.messages.unshift({ role: 'assistant', content: openerText });
-            }
-            // Mode B: opener is sent as plaintext in response; client stores it locally
-        }
-
-        // ── Save user message ──────────────────────────────────────────────────
-        const userMessage = await Message.create({
+        const userMessage = isPrivate ? null : await Message.create({
             userId,
             role:        'user',
-            content:     contentToStore,
-            gapDuration: gapDuration
+            content:     vault.seal(userMsg),
+            gapDuration: user?.lastSeenAt ? gapMs : null
         });
 
-        // ── Update user state ──────────────────────────────────────────────────
         const updatedUser = await User.findByIdAndUpdate(
             userId,
-            {
-                $inc: { messageCount: 1 },
-                lastSeenAt:   new Date(),
-                firstSession: false
-            },
+            { $inc: { messageCount: 1 }, lastSeenAt: new Date(), firstSession: false },
             { new: true, select: 'messageCount' }
         ).lean();
 
-        const newMessageCount = updatedUser?.messageCount || 1;
-
-        // ── Assemble LLM messages ──────────────────────────────────────────────
-        // Mode B context already ends with the user's message; Mode A history is
-        // loaded from the DB before this message was saved, so append it.
-        const llmMessages = isModeb
-            ? context.messages
+        const llmMessages = isPrivate
+            ? turn.messages
             : [...context.messages, { role: 'user', content: userMsg }];
 
         // ── Risk assessment (before replying) ──────────────────────────────────
         // Recorded immediately so the level-4 "Let them know" action can find its flag.
-        const safety = await assessTurn({ user, userMsg, messages: llmMessages });
-        recordTurnRisk({ userId, messageId: userMessage._id, assessment: safety })
+        const safety = await assessTurn({
+            user,
+            userMsg,
+            messages: llmMessages,
+            deviceTrustedContact: isPrivate && turn.hasTrustedContact
+        });
+        recordTurnRisk({ userId, messageId: userMessage?._id ?? null, assessment: safety })
             .catch(err => console.error('[Safety] Failed to record risk:', err.message));
 
-        // ── Set SSE headers ────────────────────────────────────────────────────
+        // ── Stream ─────────────────────────────────────────────────────────────
         res.setHeader('Content-Type',      'text/event-stream');
         res.setHeader('Cache-Control',     'no-cache');
         res.setHeader('Connection',        'keep-alive');
@@ -212,99 +124,101 @@ exports.currChat = async (req, res) => {
         req.on('close', () => { clientDisconnected = true; });
 
         // Crisis referral alongside the reply: a quiet chip from level 2 (and helper mode),
-        // the full banner with the trusted-contact option at level 4.
+        // the full banner at level 4. A Mode B device fills in its own trusted contact.
         if (safety.display) {
             const isBanner  = safety.display === 'banner';
             const helplines = selectHelplines({ only24x7: true, limit: 2 });
-            res.write(`data: ${JSON.stringify({
+            sse(res, {
                 type:           'safety',
                 level:          safety.level,
                 display:        safety.display,
                 helplines:      isBanner ? [...helplines, emergencyLine()] : helplines,
-                trustedContact: isBanner ? trustedContactSummary(user) : null
-            })}\n\n`);
+                trustedContact: isBanner && !isPrivate ? trustedContactSummary(user) : null
+            });
         }
 
-        // ── Stream Dr. Aria's response ─────────────────────────────────────────
-        let ariaResponseText = '';
-        let streamError      = null;
-
+        let reply = '';
         try {
             await streamTherapistResponse(
                 withTurnInstruction(systemPrompt, safety.instruction),
                 llmMessages,
                 (text) => {
                     if (clientDisconnected) return;
-                    ariaResponseText += text;
-                    res.write(`data: ${JSON.stringify({ type: 'chunk', content: text })}\n\n`);
+                    reply += text;
+                    sse(res, { type: 'chunk', content: text });
                 },
-                (fullText) => { ariaResponseText = fullText; }
+                (fullText) => { reply = fullText; }
             );
         } catch (err) {
-            streamError = err;
-            // Log actual Groq error server-side for debugging — never expose to client
-            console.error('[Groq] Stream error:', err?.message || err);
+            console.error('[LLM] Stream error:', err?.message || err);
+            reply = '';
         }
 
-        if (streamError || !ariaResponseText) {
-            if (!clientDisconnected) {
-                res.write(`data: ${JSON.stringify({ type: 'error', message: 'Dr. Aria is unavailable right now. Please try again in a moment.' })}\n\n`);
-            }
+        if (!reply) {
+            if (!clientDisconnected) sse(res, { type: 'error', message: UNAVAILABLE });
             res.end();
-            await Message.findByIdAndDelete(userMessage._id).catch(() => {});
+            if (userMessage) await Message.findByIdAndDelete(userMessage._id).catch(() => {});
             return;
         }
 
-        // ── Save aria response (Mode A only — Mode B stores client-side) ───────
-        let ariaMessage = null;
-        if (!isModeb) {
-            ariaMessage = await Message.create({
-                userId,
-                role:    'aria',
-                content: vault.seal(ariaResponseText)
-            });
-        }
+        const ariaMessage = isPrivate ? null : await Message.create({ userId, role: 'aria', content: vault.seal(reply) });
 
-        // Signal stream end — include opener for Mode B first session
         if (!clientDisconnected) {
-            const donePayload = { type: 'done' };
-            if (isModeb && isFirstSession) {
-                donePayload.opener = firstSessionOpener(user?.preferredName || null);
-            }
-            res.write(`data: ${JSON.stringify(donePayload)}\n\n`);
+            sse(res, isPrivate && isFirstSession
+                ? { type: 'done', opener: firstSessionOpener(user?.preferredName || null) }
+                : { type: 'done' });
         }
         res.end();
 
-        // ── Background work (never blocks the response) ────────────────────────
-        if (!isModeb) compressIfNeeded(userId);
+        // ── Background work (Mode A only; never blocks the reply) ──────────────
+        // Mode B keeps no derived data beyond crisis level/time, so no observer or compression.
+        if (isPrivate) return;
 
-        // Observer runs on its cadence, or immediately on any turn assessed as risky.
-        // Mode B plaintext context lives in RAM here only and is never persisted.
-        if (safety.level > 0 || newMessageCount % OBSERVER_CHUNK_SIZE === 0) {
-            const observerMessages = [
-                ...llmMessages,
-                { role: 'assistant', content: ariaResponseText }
-            ];
+        compressIfNeeded(userId);
 
+        if (safety.level > 0 || updatedUser.messageCount % OBSERVER_CHUNK_SIZE === 0) {
             runObserverAsync(
                 userId,
                 userMessage._id,
-                ariaMessage?._id || userMessage._id,   // Mode B has no aria DB record
-                observerMessages,
-                newMessageCount
+                ariaMessage._id,
+                [...llmMessages, { role: 'assistant', content: reply }],
+                updatedUser.messageCount
             ).catch(err => console.error('[Observer] Async error:', err.message));
         }
 
     } catch (err) {
+        console.error('[Chat] Turn failed:', err.message);
         if (!res.headersSent) {
-            return res.status(500).json({
-                success: false,
-                message: 'Something went wrong. Please try again.'
-            });
+            return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
         }
         try {
-            res.write(`data: ${JSON.stringify({ type: 'error', message: 'Something went wrong. Please try again.' })}\n\n`);
+            sse(res, { type: 'error', message: 'Something went wrong. Please try again.' });
             res.end();
         } catch (_) { /* already closed */ }
+    }
+};
+
+
+// ─── Private-mode memory ───────────────────────────────────────────────────────
+
+exports.summarizeChapter = async (req, res) => {
+    try {
+        const user = await User.findById(req.decoded?.userid).select('encryptionMode').lean();
+        if (user?.encryptionMode !== 'B') {
+            return res.status(403).json({ success: false, message: 'Only available in private mode' });
+        }
+
+        const request = readSummaryRequest(req.body);
+        if (request.error) return res.status(400).json({ success: false, message: request.error });
+
+        const transcript = request.messages.map(m => ({ role: m.role === 'assistant' ? 'aria' : 'user', content: m.content }));
+        const summary = await runCompression(buildCompressionPrompt(transcript, request.chapterNumber));
+        if (!summary) return res.status(502).json({ success: false, message: UNAVAILABLE });
+
+        return res.status(200).json({ success: true, summary });
+
+    } catch (err) {
+        console.error('[Chat] Summary failed:', err.message);
+        return res.status(500).json({ success: false, message: UNAVAILABLE });
     }
 };

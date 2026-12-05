@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useCurrentUser } from '@/components/AuthGuard';
 import { deleteAccount, errorMessage } from '@/lib/api';
+import { erasePrivate } from '@/lib/privateStore';
 
 const CONFIRM_WORD = 'erase';
 
 export default function EraseDataDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
+  const { user } = useCurrentUser();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [typed, setTyped] = useState('');
   const [pending, setPending] = useState(false);
@@ -30,6 +33,7 @@ export default function EraseDataDialog({ onClose }: { onClose: () => void }) {
     setError('');
     try {
       await deleteAccount();
+      await erasePrivate(user._id).catch(() => { /* nothing stored on this device */ });
       localStorage.clear();
       sessionStorage.clear();
       router.replace('/');

@@ -5,7 +5,7 @@ const route = express.Router();
 const { AuthN, isVisitor, isAdmin } = require("../middlewares/auth");
 const { generateOTP, signup, login, logout, me, updateProfile, refreshToken } = require("../controllers/Auth");
 const { resetPasswordLink, resetPassword } = require("../controllers/resetpassword");
-const { pastHistory, currChat } = require("../controllers/ChatBotIntraction");
+const { pastHistory, currChat, summarizeChapter } = require("../controllers/ChatBotIntraction");
 const {
     viewProfile,
     updateEmergencyContact,
@@ -69,6 +69,7 @@ route.post("/auth/reset-password/:token", authLimiter, resetPassword);
 // ─── Chat (protected) ──────────────────────────────────────────────────────────
 route.get("/chat/history",            AuthN, isVisitor,             pastHistory);
 route.post("/chat",                   AuthN, isVisitor, chatLimiter, currChat);
+route.post("/chat/summarize",         AuthN, isVisitor, chatLimiter, summarizeChapter);   // private mode
 
 // ─── Privacy (protected) ──────────────────────────────────────────────────────
 route.get("/privacy/profile",                  AuthN, isVisitor, viewProfile);

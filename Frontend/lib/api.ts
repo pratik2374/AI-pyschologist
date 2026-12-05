@@ -127,4 +127,8 @@ export const getPrivacyProfile = () => apiFetch<PrivacyProfile>('/privacy/profil
 export const notifyTrustedContact = () =>
   apiFetch<{ status: string; message: string }>('/safety/notify-contact', { method: 'POST' });
 
+// Private mode: the server summarises device-held messages and stores nothing.
+export const summarizeChapter = (messages: { role: string; content: string }[], chapterNumber: number) =>
+  apiFetch<{ summary: string }>('/chat/summarize', withJson('POST', { messages, chapterNumber }));
+
 export const getChatHistory = () => apiFetch<{ messages: HistoryMessage[] }>('/chat/history');
