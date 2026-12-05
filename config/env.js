@@ -13,7 +13,8 @@ const REQUIRED = [
 ];
 
 // Without the master key Mode A data is stored unencrypted — never acceptable in production.
-const REQUIRED_IN_PRODUCTION = ['ENCRYPTION_MASTER_KEY'];
+// PRIVACY_CONTACT_EMAIL: where users send privacy requests and grievances (India DPDP Act).
+const REQUIRED_IN_PRODUCTION = ['ENCRYPTION_MASTER_KEY', 'PRIVACY_CONTACT_EMAIL'];
 
 const validateEnv = () => {
     const required = process.env.NODE_ENV === 'production'

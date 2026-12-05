@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ApiError, getMe, renewSession, type CurrentUser } from '@/lib/api';
+import ConsentGate from './ConsentGate';
 
 type CurrentUserContextValue = {
   user: CurrentUser;
@@ -19,12 +20,15 @@ export function useCurrentUser(): CurrentUserContextValue {
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<CurrentUser | null>(null);
+  const [consentRequired, setConsentRequired] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
 
   const refreshUser = useCallback(async () => {
-    const { user } = await getMe();
+    const { user, consentRequired } = await getMe();
     setUser(user);
+    setConsentRequired(consentRequired);
   }, []);
 
   useEffect(() => {
@@ -48,7 +52,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   return (
     <CurrentUserContext.Provider value={{ user, refreshUser }}>
-      {children}
+      {/* The profile stays reachable so someone who doesn't agree can still erase their data. */}
+      {consentRequired && !pathname.startsWith('/profile') ? <ConsentGate onAccepted={refreshUser} /> : children}
     </CurrentUserContext.Provider>
   );
 }

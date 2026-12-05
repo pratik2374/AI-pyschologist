@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useCurrentUser } from '@/components/AuthGuard';
 import { errorMessage, getChatHistory, getEmergencyContact, switchToPrivate } from '@/lib/api';
+import { downloadJson } from '@/lib/download';
 import { decryptBackup, encryptBackup } from '@/lib/privateCrypto';
 import { emptyPrivateData, type PrivateData } from '@/lib/privateMemory';
 import { loadPrivate, savePrivate } from '@/lib/privateStore';
@@ -15,13 +16,6 @@ const MIN_PASSWORD = 8;
 
 const isPrivateData = (value: unknown): value is PrivateData =>
   typeof value === 'object' && value !== null && (value as PrivateData).version === 1 && Array.isArray((value as PrivateData).messages);
-
-function download(text: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const link = Object.assign(document.createElement('a'), { href: url, download: filename });
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 /** Mode B: move the device-held conversation between devices as a password-protected file. */
 export function PrivateBackup() {
@@ -49,7 +43,7 @@ export function PrivateBackup() {
     if (password.length < MIN_PASSWORD) throw new Error(`Choose a backup password of at least ${MIN_PASSWORD} characters.`);
     if (password !== confirm) throw new Error('The two passwords do not match.');
     const backup = await encryptBackup(await loadPrivate(user._id), password);
-    download(backup, `dr-aria-private-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    downloadJson(backup, `dr-aria-private-backup-${new Date().toISOString().slice(0, 10)}.json`);
     setPassword('');
     setConfirm('');
     return 'Backup downloaded. Keep the file and the password somewhere safe — we cannot recover either.';

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Kalam:wght@300;400&display=swap');
 @import "tailwindcss";
 
 @theme {
@@ -23,7 +22,7 @@
 }
 
 .font-handwritten {
-  font-family: 'Kalam', cursive;
+  font-family: var(--font-kalam), cursive;
 }
 
 /* Custom scrollbar matching app style */

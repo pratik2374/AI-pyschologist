@@ -19,6 +19,7 @@ const CrisisFlag          = require('../models/CrisisFlag');
 
 const { vaultFor, openProfile, openObservation } = require('../utils/vault');
 const { readEmergencyContact } = require('../utils/emergencyContact');
+const { hasRequiredConsents, CONSENT_VERSION } = require('../utils/eligibility');
 
 // Bump when the consent wording on the profile page changes (Frontend/app/profile/page.tsx).
 const EMERGENCY_CONTACT_CONSENT_VERSION = '2026-11-21';
@@ -77,6 +78,90 @@ exports.viewProfile = async (req, res) => {
         });
     }
 };
+
+
+// ── Data rights (India DPDP Act: access, consent, grievance) ──────────────────
+
+/**
+ * GET /privacy/export — everything the server holds about the user, opened for its owner,
+ * as a downloadable JSON file. Private-mode conversations live only on the device (use
+ * its encrypted backup); the server holds only the account and crisis levels for them.
+ */
+exports.exportData = async (req, res) => {
+    try {
+        const userId = req.decoded?.userid;
+        const user = await User.findById(userId).lean();
+        if (!user) return res.status(404).json({ success: false, message: 'Account not found' });
+
+        const isPrivate = user.encryptionMode === 'B';
+        const vault = isPrivate ? null : vaultFor(user);
+        const open = (value) => (vault ? vault.open(value) : value);
+
+        const [messages, chapters, profile, observations, reports, flags] = await Promise.all([
+            isPrivate ? [] : Message.find({ userId }).sort({ createdAt: 1 }).select('role content createdAt').lean(),
+            isPrivate ? [] : ChapterSummary.find({ userId }).sort({ chapterNumber: 1 }).select('chapterNumber summary messageRange').lean(),
+            isPrivate ? null : LongitudinalProfile.findOne({ userId }).lean(),
+            isPrivate ? [] : Observation.find({ userId }).sort({ createdAt: 1 }).lean(),
+            isPrivate ? [] : WeeklyReport.find({ userId, status: 'ready' }).sort({ weekOf: 1 }).select('weekOf reportContent').lean(),
+            CrisisFlag.find({ userId }).sort({ createdAt: 1 }).select('level signalType context createdAt').lean()
+        ]);
+
+        const exported = {
+            exportedAt: new Date().toISOString(),
+            account: {
+                name: user.name, preferredName: user.preferredName ?? null, email: user.email,
+                ageAtSignup: user.age ?? null, city: user.city ?? null,
+                mode: isPrivate ? 'private (device-only)' : 'continuous thread',
+                weeklyReflections: Boolean(user.reportOptIn),
+                createdAt: user.createdAt,
+                consents: {
+                    version: user.consentVersion, healthData: user.healthDataConsentAt,
+                    terms: user.termsAcceptedAt, adultConfirmed: user.adultConfirmedAt,
+                    trustedPersonOffer: user.emergencyContactConsentAt
+                }
+            },
+            conversation: messages.map(m => ({ role: m.role === 'aria' ? 'Dr. Aria' : 'you', text: open(m.content), at: m.createdAt })),
+            conversationSummaries: chapters.map(c => ({ chapter: c.chapterNumber, summary: open(c.summary), from: c.messageRange?.fromDate, to: c.messageRange?.toDate })),
+            profile: profile && openProfile(vault, profile),
+            observations: observations.map(o => openObservation(vault, o)),
+            weeklyReflections: reports.map(r => ({ weekOf: r.weekOf, letter: open(r.reportContent) })),
+            safetyRecords: flags.map(f => ({ level: f.level, signalType: f.signalType, note: open(f.context), at: f.createdAt })),
+            trustedPerson: isPrivate ? null : readEmergencyContact(user),
+            note: isPrivate ? 'Private mode keeps your conversations only on your device; use "Download encrypted backup" on your profile to save them.' : undefined
+        };
+
+        res.set('Content-Disposition', `attachment; filename="dr-aria-my-data-${exported.exportedAt.slice(0, 10)}.json"`);
+        return res.status(200).json(exported);
+
+    } catch (err) {
+        console.error('[Export] Failed:', err.message);
+        return res.status(500).json({ success: false, message: 'Error preparing your data' });
+    }
+};
+
+/**
+ * POST /privacy/consent — body { healthData: true, terms: true }
+ * Records consent to the current privacy notice and terms (asked again whenever they change).
+ */
+exports.recordConsent = async (req, res) => {
+    try {
+        if (!hasRequiredConsents(req.body)) {
+            return res.status(400).json({ success: false, message: 'Both agreements are needed to continue' });
+        }
+        const now = new Date();
+        await User.updateOne({ _id: req.decoded?.userid }, {
+            $set: { healthDataConsentAt: now, termsAcceptedAt: now, adultConfirmedAt: now, consentVersion: CONSENT_VERSION }
+        });
+        return res.status(200).json({ success: true, consentVersion: CONSENT_VERSION });
+    } catch (err) {
+        console.error('[Consent] Failed:', err.message);
+        return res.status(500).json({ success: false, message: 'Error saving your consent' });
+    }
+};
+
+/** GET /privacy/contact — public; where to send privacy requests and grievances. */
+exports.privacyContact = (req, res) =>
+    res.status(200).json({ success: true, email: process.env.PRIVACY_CONTACT_EMAIL?.trim() || null });
 
 
 // ── Weekly reflections ────────────────────────────────────────────────────────

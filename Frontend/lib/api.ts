@@ -109,7 +109,15 @@ export const forgotPassword =(email: string) => apiFetch('/auth/forgot-password'
 export const resetPassword = (token: string, newPassword: string, confirmPassword: string) =>
   apiFetch(`/auth/reset-password/${encodeURIComponent(token)}`, withJson('POST', { newPassword, confirmPassword }));
 
-export const getMe = () => apiFetch<{ user: CurrentUser }>('/auth/me');
+export const getMe = () => apiFetch<{ user: CurrentUser; consentRequired: boolean }>('/auth/me');
+
+export const recordConsent = (consents: { healthData: boolean; terms: boolean }) =>
+  apiFetch('/privacy/consent', withJson('POST', consents));
+
+// Everything the server holds about the user, opened for them (DPDP right of access).
+export const exportMyData = () => apiFetch<Record<string, unknown>>('/privacy/export');
+
+export const getPrivacyContact = () => apiFetch<{ email: string | null }>('/privacy/contact');
 
 export const updateProfile = (changes: { preferredName?: string; city?: string; reportOptIn?: boolean }) =>
   apiFetch<{ user: CurrentUser }>('/auth/profile', withJson('PUT', changes));

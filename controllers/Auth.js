@@ -258,7 +258,8 @@ exports.me = async (req, res) => {
             return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        return res.status(200).json({ success: true, user });
+        // The app asks again whenever the privacy notice/terms version has changed.
+        return res.status(200).json({ success: true, user, consentRequired: user.consentVersion !== CONSENT_VERSION });
 
     } catch (err) {
         return res.status(500).json({ success: false, message: "Error fetching user" });

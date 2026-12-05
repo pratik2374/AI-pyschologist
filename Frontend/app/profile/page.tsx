@@ -6,7 +6,8 @@ import { Shield, AlertCircle } from 'lucide-react';
 import { useCurrentUser } from '@/components/AuthGuard';
 import EraseDataDialog from '@/components/EraseDataDialog';
 import { PrivateBackup, SwitchToPrivate } from '@/components/PrivateModeTools';
-import { errorMessage, getEmergencyContact, logout, updateEmergencyContact, updateProfile } from '@/lib/api';
+import { errorMessage, exportMyData, getEmergencyContact, logout, updateEmergencyContact, updateProfile } from '@/lib/api';
+import { downloadJson } from '@/lib/download';
 import type { TrustedContact } from '@/lib/privateMemory';
 import { loadPrivate, savePrivate } from '@/lib/privateStore';
 
@@ -39,7 +40,7 @@ const deviceContacts = (userId: string): ContactSource => ({
 const saveButtonClass =
   'text-xs tracking-widest uppercase text-[#5C7060] hover:text-[#3A423C] transition-colors border-b border-[#5C7060]/30 pb-1 disabled:opacity-50';
 
-function useSave(action: () => Promise<unknown>) {
+function useSave(action: () => Promise<unknown>, doneMessage = 'Saved') {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -48,7 +49,7 @@ function useSave(action: () => Promise<unknown>) {
     setMessage('');
     try {
       await action();
-      setMessage('Saved');
+      setMessage(doneMessage);
     } catch (err) {
       setMessage(errorMessage(err));
     } finally {
@@ -109,6 +110,7 @@ export default function ProfileSettings() {
                 <SwitchToPrivate />
               </div>
             )}
+            <DownloadMyData />
           </section>
 
           <LogoutRow />
@@ -202,6 +204,30 @@ function LogoutRow() {
       <button type="button" onClick={handleLogout} disabled={pending} className={saveButtonClass}>
         {pending ? 'Logging out…' : 'Log out'}
       </button>
+    </div>
+  );
+}
+
+// DPDP right of access: everything the server holds about the user, opened, as one file.
+function DownloadMyData() {
+  const { user } = useCurrentUser();
+  const { save, pending, message } = useSave(async () => {
+    const data = await exportMyData();
+    downloadJson(JSON.stringify(data, null, 2), `dr-aria-my-data-${new Date().toISOString().slice(0, 10)}.json`);
+  }, 'Downloaded');
+
+  return (
+    <div className="space-y-3 text-sm text-[#6B7567] leading-relaxed">
+      <p>
+        Download a copy of everything our servers hold about you, readable, in one file.
+        {user.encryptionMode === 'B' && ' Your conversation is not in it: it lives only in this browser.'}
+      </p>
+      <div className="flex items-center justify-end gap-4">
+        <span role="status" className="text-xs italic text-[#8A9386]">{message}</span>
+        <button type="button" onClick={save} disabled={pending} className={saveButtonClass}>
+          {pending ? 'Preparing…' : 'Download my data'}
+        </button>
+      </div>
     </div>
   );
 }

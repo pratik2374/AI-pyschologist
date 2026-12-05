@@ -12,8 +12,12 @@ const {
     getEmergencyContact,
     deleteAccount,
     switchToPrivate,
-    listReports
+    listReports,
+    exportData,
+    recordConsent,
+    privacyContact
 } = require("../controllers/privacy");
+const { requireCurrentConsent } = require("../middlewares/consent");
 const { helplines, notifyContact, safetyReport } = require("../controllers/safety");
 
 // ─── Rate limiters ─────────────────────────────────────────────────────────────
@@ -70,12 +74,15 @@ route.post("/auth/reset-password/:token", authLimiter, resetPassword);
 
 // ─── Chat (protected) ──────────────────────────────────────────────────────────
 route.get("/chat/history",            AuthN, isVisitor,             pastHistory);
-route.post("/chat",                   AuthN, isVisitor, chatLimiter, currChat);
-route.post("/chat/summarize",         AuthN, isVisitor, chatLimiter, summarizeChapter);   // private mode
+route.post("/chat",                   AuthN, isVisitor, chatLimiter, requireCurrentConsent, currChat);
+route.post("/chat/summarize",         AuthN, isVisitor, chatLimiter, requireCurrentConsent, summarizeChapter);   // private mode
 
 // ─── Privacy (protected) ──────────────────────────────────────────────────────
 route.get("/privacy/profile",                  AuthN, isVisitor, viewProfile);
 route.get("/privacy/reports",                  AuthN, isVisitor, listReports);
+route.get("/privacy/export",                   AuthN, isVisitor, authLimiter, exportData);
+route.post("/privacy/consent",                 AuthN, isVisitor, recordConsent);
+route.get("/privacy/contact",                                    privacyContact);   // public
 route.get("/privacy/emergency-contact",        AuthN, isVisitor, getEmergencyContact);
 route.put("/privacy/emergency-contact",        AuthN, isVisitor, updateEmergencyContact);
 route.delete("/privacy/account",               AuthN, isVisitor, deleteAccount);

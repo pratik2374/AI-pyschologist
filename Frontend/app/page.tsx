@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Wind, EyeOff, Feather } from 'lucide-react';
 import { errorMessage, requestOtp, signup, type EncryptionMode } from '@/lib/api';
+import ConsentCheckboxes from '@/components/ConsentCheckboxes';
 
 const MIN_AGE = 18;
 
@@ -220,34 +220,7 @@ export default function OnboardingScreen() {
               </div>
             </div>
 
-            <div className="space-y-4 text-xs text-[#6B7567] leading-relaxed">
-              <p className="text-center italic">
-                Dr. Aria is an AI companion for self-help, not a doctor, a therapist or an emergency service.
-              </p>
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={consents.healthData}
-                  onChange={e => setConsents({ ...consents, healthData: e.target.checked })}
-                  className="mt-0.5 accent-[#5C7060]"
-                />
-                <span>
-                  I agree that what I share, including information about my mental health, is processed to provide this service,
-                  as described in the <Link href="/privacy" target="_blank" className="underline underline-offset-2">privacy notice</Link>.
-                </span>
-              </label>
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={consents.terms}
-                  onChange={e => setConsents({ ...consents, terms: e.target.checked })}
-                  className="mt-0.5 accent-[#5C7060]"
-                />
-                <span>
-                  I am 18 or over and I accept the <Link href="/terms" target="_blank" className="underline underline-offset-2">terms</Link>.
-                </span>
-              </label>
-            </div>
+            <ConsentCheckboxes value={consents} onChange={setConsents} />
 
             <button
               onClick={handleRequestOtp}

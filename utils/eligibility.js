@@ -8,7 +8,7 @@
 const MIN_AGE = 18;
 
 // Bump whenever the signup consent wording, /terms or /privacy changes.
-const CONSENT_VERSION = '2026-12-05';
+const CONSENT_VERSION = '2026-12-05.2';   // .2: weekly reflections, data export, privacy contact
 
 const DOB_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 

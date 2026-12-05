@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import LegalPage from '@/components/LegalPage';
+import PrivacyContact from '@/components/PrivacyContact';
 
 export const metadata: Metadata = { title: 'Privacy · Dr. Aria' };
 
@@ -78,11 +79,28 @@ export default function PrivacyPage() {
       <section>
         <h2>Your rights</h2>
         <ul>
-          <li>See what Dr. Aria has inferred about you on the Reflections page.</li>
-          <li>Correct your details on your profile.</li>
+          <li>Download a readable copy of everything our servers hold about you from your profile (&ldquo;Download my data&rdquo;).</li>
+          <li>See what Dr. Aria has inferred about you on the Reflections page, and correct your details on your profile.</li>
           <li>Withdraw consent and erase everything with &ldquo;Erase my data&rdquo;; deletion is immediate and permanent.</li>
-          <li>Questions or complaints: reply to any email we have sent you.</li>
+          <li>
+            When this notice or our terms change, we ask for your agreement again before you can keep chatting. Until then you
+            can still download or erase your data.
+          </li>
+          <li>You may nominate someone to exercise these rights for you if you die or cannot act; tell us who at the contact below.</li>
+          <li>
+            Questions, requests or complaints: <PrivacyContact />. We reply within 90 days at the latest. If you are not satisfied, you may
+            complain to the Data Protection Board of India.
+          </li>
         </ul>
+      </section>
+
+      <section>
+        <h2>Cookies and your browser</h2>
+        <p>
+          We set one cookie, to keep you signed in. We use no analytics, advertising or tracking of any kind, and our fonts are
+          served from our own site. Your browser also keeps the time of the last &ldquo;I&apos;m an AI&rdquo; reminder for the
+          current tab and, in private mode, your encrypted conversation.
+        </p>
       </section>
 
       <section>
