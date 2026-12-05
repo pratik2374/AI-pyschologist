@@ -17,7 +17,11 @@ const LongitudinalProfile = require('../models/LongitudinalProfile');
 const WeeklyReport        = require('../models/WeeklyReport');
 const CrisisFlag          = require('../models/CrisisFlag');
 
-const { encrypt, decrypt, decryptUserKey, isMasterKeyConfigured } = require('../utils/encryption');
+const { encrypt, decryptUserKey, isMasterKeyConfigured } = require('../utils/encryption');
+const { readEmergencyContact } = require('../utils/emergencyContact');
+
+// Bump when the consent wording on the profile page changes (Frontend/app/profile/page.tsx).
+const EMERGENCY_CONTACT_CONSENT_VERSION = '2026-11-21';
 
 
 // ── View Observation Profile ───────────────────────────────────────────────────
@@ -85,7 +89,7 @@ exports.viewProfile = async (req, res) => {
 exports.updateEmergencyContact = async (req, res) => {
     try {
         const userId = req.decoded?.userid;
-        const { name, phone, email } = req.body;
+        const { name, phone, email, consent } = req.body ?? {};
 
         if (!name && !phone && !email) {
             return res.status(400).json({
@@ -94,7 +98,7 @@ exports.updateEmergencyContact = async (req, res) => {
             });
         }
 
-        const user = await User.findById(userId).lean();
+        const user = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted').lean();
 
         if (user?.encryptionMode === 'B') {
             return res.status(400).json({
@@ -103,19 +107,22 @@ exports.updateEmergencyContact = async (req, res) => {
             });
         }
 
-        // Encrypt the contact details
-        let emergencyContactEncrypted = null;
+        const contactJson = JSON.stringify({ name: name || null, phone: phone || null, email: email || null });
 
-        if (isMasterKeyConfigured() && user?.encryptionKeyEncrypted) {
-            const userKey   = decryptUserKey(user.encryptionKeyEncrypted);
-            const contactJson = JSON.stringify({ name: name || null, phone: phone || null, email: email || null });
-            emergencyContactEncrypted = encrypt(contactJson, userKey);
-        } else {
-            // Dev environment without master key — store as plaintext JSON
-            emergencyContactEncrypted = JSON.stringify({ name: name || null, phone: phone || null, email: email || null });
-        }
+        // Encrypted with the per-user key; dev environments without a master key store plaintext JSON.
+        const emergencyContactEncrypted = isMasterKeyConfigured() && user?.encryptionKeyEncrypted
+            ? encrypt(contactJson, decryptUserKey(user.encryptionKeyEncrypted))
+            : contactJson;
 
-        await User.findByIdAndUpdate(userId, { emergencyContactEncrypted });
+        // Separate, explicit consent (unticked by default) to be OFFERED the
+        // "let them know" option during a crisis — recorded with the text version.
+        const consented = consent === true;
+
+        await User.updateOne({ _id: userId }, {
+            emergencyContactEncrypted,
+            emergencyContactConsentAt:      consented ? new Date() : null,
+            emergencyContactConsentVersion: consented ? EMERGENCY_CONTACT_CONSENT_VERSION : null
+        });
 
         return res.status(200).json({
             success: true,
@@ -138,28 +145,13 @@ exports.updateEmergencyContact = async (req, res) => {
 exports.getEmergencyContact = async (req, res) => {
     try {
         const userId = req.decoded?.userid;
-        const user   = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted emergencyContactEncrypted').lean();
+        const user   = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted emergencyContactEncrypted emergencyContactConsentAt').lean();
 
-        if (!user?.emergencyContactEncrypted) {
-            return res.status(200).json({ success: true, contact: null });
-        }
-
-        let contact = null;
-
-        if (isMasterKeyConfigured() && user?.encryptionKeyEncrypted) {
-            try {
-                const userKey     = decryptUserKey(user.encryptionKeyEncrypted);
-                const decrypted   = decrypt(user.emergencyContactEncrypted, userKey);
-                contact           = JSON.parse(decrypted);
-            } catch {
-                // Could be plaintext JSON from dev environment
-                try { contact = JSON.parse(user.emergencyContactEncrypted); } catch { /* null */ }
-            }
-        } else {
-            try { contact = JSON.parse(user.emergencyContactEncrypted); } catch { /* null */ }
-        }
-
-        return res.status(200).json({ success: true, contact });
+        return res.status(200).json({
+            success: true,
+            contact: readEmergencyContact(user),
+            consent: Boolean(user?.emergencyContactConsentAt)
+        });
 
     } catch (err) {
         return res.status(500).json({

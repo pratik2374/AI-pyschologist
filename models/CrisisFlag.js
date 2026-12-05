@@ -1,8 +1,8 @@
 const mongoose = require("mongoose");
 
-// Logged silently by the observer when it detects a crisis signal in the conversation.
-// NOT visible to the user — purely internal clinical tracking.
-// Dr. Aria is NOT cut off. This record informs her longitudinal awareness.
+// Logged by the per-turn risk assessment (or the observer's catch-up pass) — see ai/safety.
+// NOT visible to the user. Dr. Aria is never cut off; flags drive the active-episode
+// logic, profile risk and the post-crisis check-in.
 
 const crisisFlagSchema = new mongoose.Schema(
     {
@@ -43,6 +43,13 @@ const crisisFlagSchema = new mongoose.Schema(
         // e.g. "personal_suicidal_ideation", "self_harm_mention", "hopelessness", "plan_disclosed"
         signalType: {
             type: String,
+            required: true
+        },
+
+        // Who raised it: the per-turn assessment, or the observer's catch-up pass
+        source: {
+            type: String,
+            enum: ["turn", "observer"],
             required: true
         },
 

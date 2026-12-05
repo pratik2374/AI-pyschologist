@@ -12,6 +12,7 @@ const {
     getEmergencyContact,
     deleteAccount
 } = require("../controllers/privacy");
+const { helplines, notifyContact } = require("../controllers/safety");
 
 // ─── Rate limiters ─────────────────────────────────────────────────────────────
 // In development / test mode we relax limits significantly so the test suite
@@ -74,5 +75,9 @@ route.get("/privacy/profile",                  AuthN, isVisitor, viewProfile);
 route.get("/privacy/emergency-contact",        AuthN, isVisitor, getEmergencyContact);
 route.put("/privacy/emergency-contact",        AuthN, isVisitor, updateEmergencyContact);
 route.delete("/privacy/account",               AuthN, isVisitor, deleteAccount);
+
+// ─── Safety ────────────────────────────────────────────────────────────────────
+route.get("/safety/helplines",                                    helplines);   // public
+route.post("/safety/notify-contact",           AuthN, isVisitor, authLimiter, notifyContact);
 
 module.exports = route;

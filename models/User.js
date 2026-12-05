@@ -112,6 +112,19 @@ const userSchema = new mongoose.Schema(
             type: Date
         },
 
+        // Consent to be OFFERED the "let my trusted person know" option at imminent risk.
+        // Nothing is ever sent without the user's tap in that moment.
+        emergencyContactConsentAt: {
+            type: Date,
+            default: null
+        },
+
+        // Version of the consent text the user agreed to (controllers/privacy.js).
+        emergencyContactConsentVersion: {
+            type: String,
+            default: null
+        },
+
         // Sessions issued before this instant are rejected (see middlewares/auth.js).
         passwordChangedAt: {
             type: Date,
