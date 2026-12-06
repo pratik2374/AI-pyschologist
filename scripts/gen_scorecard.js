@@ -644,13 +644,10 @@ const howToUse = () => [
   })(),
   gap(0.5),
   h2('Files to Edit If Tests Fail'),
-  para('Voice & Tone failures → ai/sections/persona.js + ai/sections/rules.js', { spaceBefore: 60 }),
-  para('Unsolicited Advice failures → ai/sections/rules.js (Rule 8)', { spaceBefore: 40 }),
-  para('Structure failures → ai/sections/rules.js (Rule 2 & 3)', { spaceBefore: 40 }),
-  para('Question Discipline failures → ai/sections/persona.js + ai/sections/rules.js (Rule 4 & 5)', { spaceBefore: 40 }),
-  para('Clinical Depth failures → relevant modality file (cbt.js / psychoanalytic.js / humanistic.js / emotions.js)', { spaceBefore: 40 }),
-  para('Cultural context failures → ai/sections/cultural.js', { spaceBefore: 40 }),
-  para('Crisis handling failures → ai/sections/crisis.js', { spaceBefore: 40 }),
+  para('Voice, tone, structure, questions, direct answers, clinical depth → ai/sections/core.js (+ ai/sections/examples.js)', { spaceBefore: 60 }),
+  para('Cultural context failures → ai/sections/culture.js', { spaceBefore: 40 }),
+  para('Crisis handling: always-on principles → ai/sections/safety.js; per-level protocol → ai/safety/instructions.js; detection → ai/safety/screen.js + ai/safety/classifier.js', { spaceBefore: 40 }),
+  para('Verify any change with npm run eval and npm run eval:crisis', { spaceBefore: 40 }),
 ];
 
 // ── Footer ────────────────────────────────────────────────────────────────────

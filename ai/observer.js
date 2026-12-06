@@ -4,10 +4,10 @@
 // Pipeline:
 //   1. Analyzes the recent conversation with the 8B model → structured JSON
 //   2. Saves an Observation document (clinical metadata, never raw words)
-//   3. If crisis signals detected → saves CrisisFlag, updates profile risk level
+//   3. Crisis catch-up: flags risk the per-turn assessment missed (ai/safety)
 //   4. If breakthrough detected → adds to profile episodic memory
-//   5. Increments user.chunkCount, triggers profile synthesis every 5 chunks
-//   6. Triggers chapter compression check (handled in chapterCompressor)
+//   5. Increments user.chunkCount, triggers profile synthesis on the first chunk
+//      and every SYNTHESIS_INTERVAL chunks after
 //
 // This file must NEVER throw an uncaught error that surfaces to the user.
 // Every error is caught internally and logged.
@@ -15,18 +15,20 @@
 const User                = require('../models/User');
 const Message             = require('../models/Message');
 const Observation         = require('../models/Observation');
-const CrisisFlag          = require('../models/CrisisFlag');
 const LongitudinalProfile = require('../models/LongitudinalProfile');
 
 const { runObserver }       = require('./groq');
 const { synthesizeProfile } = require('./profileSynthesizer');
-const { compressIfNeeded }  = require('./chapterCompressor');
+const { vaultFor, sealObservation } = require('../utils/vault');
+const { loadEpisode, recordFlag } = require('./safety/flags');
+const { FLAG_MIN_LEVEL }    = require('./safety/policy');
 
-// Run observer every N user messages (1 chunk = 1 observer run)
-const OBSERVER_CHUNK_SIZE = 5;
+// Run observer every N user messages (1 chunk = 1 observer run).
+// The controller also runs it immediately when the risk screen fires.
+const OBSERVER_CHUNK_SIZE = 3;
 
-// Trigger full profile synthesis every N observer chunks
-const SYNTHESIS_INTERVAL = 5;
+// Synthesize the profile on the first chunk (so session 1 has one), then every N chunks.
+const SYNTHESIS_INTERVAL = 2;
 
 
 /**
@@ -104,13 +106,14 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
         const updatedUser = await User.findByIdAndUpdate(
             userId,
             { $inc: { chunkCount: 1 } },
-            { new: true, select: 'chunkCount' }
+            { new: true, select: 'chunkCount encryptionMode encryptionKeyEncrypted' }
         ).lean();
 
         const newChunkCount = updatedUser?.chunkCount || 1;
+        const vault = vaultFor(updatedUser);
 
-        // ── Save Observation document ─────────────────────────────────────────────
-        await Observation.create({
+        // ── Save Observation document (sensitive fields sealed) ───────────────────
+        await Observation.create(sealObservation(vault, {
             userId,
             chunkNumber:    newChunkCount,
             messageRange: {
@@ -124,7 +127,7 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
             riskTrajectory:    sanitizeEnum(observation.riskTrajectory, VALID_RISK_TRAJECTORIES, 'unknown'),
             breakthroughMoment: observation.breakthroughMoment === true,
             breakthroughNote:  observation.breakthroughNote || null
-        });
+        }));
 
         // ── Update therapy mode on aria message ───────────────────────────────────
         const therapyMode = sanitizeEnum(observation.therapyMode, VALID_THERAPY_MODES, 'none');
@@ -145,7 +148,7 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
                     $push: {
                         episodicMemory: {
                             date:         new Date(),
-                            summary:      observation.breakthroughNote,
+                            summary:      vault.seal(observation.breakthroughNote),
                             significance: observation.sessionQuality === 'breakthrough'
                                 ? 'breakthrough'
                                 : 'turning_point'
@@ -156,17 +159,12 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
             );
         }
 
-        // ── Trigger profile synthesis every SYNTHESIS_INTERVAL chunks ─────────────
-        if (newChunkCount % SYNTHESIS_INTERVAL === 0) {
+        // ── Trigger profile synthesis ─────────────────────────────────────────────
+        if (newChunkCount === 1 || newChunkCount % SYNTHESIS_INTERVAL === 0) {
             synthesizeProfile(userId).catch(err =>
                 console.error('[ProfileSynthesizer] Error:', err.message)
             );
         }
-
-        // ── Trigger chapter compression check ────────────────────────────────────
-        compressIfNeeded(userId).catch(err =>
-            console.error('[ChapterCompressor] Error:', err.message)
-        );
 
     } catch (err) {
         // Observer failure must NEVER surface to the user
@@ -175,52 +173,28 @@ const runObserverAsync = async (userId, userMessageId, ariaMessageId, recentMess
 };
 
 
-// ── Crisis handler ─────────────────────────────────────────────────────────────
+// ── Crisis catch-up ───────────────────────────────────────────────────────────
 
 /**
- * Saves a CrisisFlag, updates profile risk level, marks user message as flagged.
- * Level 4: TODO — emergency contact notification (Phase 5).
+ * Safety net behind the per-turn assessment (ai/safety/assess.js), which records
+ * flags as they happen. The observer records a flag only when it sees risk that no
+ * flag in the current episode already covers — e.g. a disclosure the screen missed.
  */
 const handleCrisisSignal = async ({ userId, userMessageId, observation }) => {
     try {
         const level = sanitizeInt(observation.crisisLevel, 1, 4, 1);
+        if (level < FLAG_MIN_LEVEL || await loadEpisode(userId)) return;
 
-        // Save crisis flag (silent audit trail — user never sees this)
-        await CrisisFlag.create({
+        await recordFlag({
             userId,
             messageId:  userMessageId,
             level,
-            context:    observation.crisisContext || `Level ${level} crisis signal detected.`,
-            signalType: observation.crisisSignalType || 'unspecified'
+            context:    observation.crisisContext || `Level ${level} risk signal.`,
+            signalType: observation.crisisSignalType || 'unspecified',
+            source:     'observer'
         });
-
-        // Mark the user message so context builder can detect it
-        await Message.findByIdAndUpdate(userMessageId, { crisisDetected: true });
-
-        // Map numeric level to risk string for profile
-        const riskLevel = level <= 2 ? 'low' : level === 3 ? 'moderate' : 'high';
-
-        // Update longitudinal profile
-        await LongitudinalProfile.findOneAndUpdate(
-            { userId },
-            {
-                currentRiskLevel: riskLevel,
-                $push: {
-                    riskHistory: {
-                        level,
-                        date:    new Date(),
-                        context: observation.crisisContext || '',
-                        resolved: false
-                    }
-                }
-            },
-            { upsert: true }
-        );
-
-        // TODO (Phase 5): Level 4 — send emergency contact notification via Resend
-
     } catch (err) {
-        console.error('[Observer/CrisisHandler] Error:', err.message);
+        console.error('[Observer/CrisisCatchUp] Error:', err.message);
     }
 };
 

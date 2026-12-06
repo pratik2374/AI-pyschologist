@@ -5,12 +5,16 @@ const jwt       = require("jsonwebtoken");
 const otpGenerator = require("otp-generator");
 const { sendmail } = require("../utils/mailsender");
 const { generateUserKey, encryptUserKey, isMasterKeyConfigured } = require("../utils/encryption");
+const { verifySession } = require("../middlewares/auth");
+const { ageOn, hasRequiredConsents, MIN_AGE, CONSENT_VERSION } = require("../utils/eligibility");
+const { selectHelplines, formatHelpline } = require("../ai/safety/helplines");
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const JWT_EXPIRY     = "7d";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;   // 7 days in ms
 const ONE_DAY_MS     = 24 * 60 * 60 * 1000;
 const MIN_PASSWORD_LENGTH = 8;
+exports.MIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
 
 const cookieOptions = {
     expires:  new Date(Date.now() + COOKIE_MAX_AGE),
@@ -67,6 +71,8 @@ exports.signup = async (req, res) => {
             email: rawEmail,
             password,
             otp,
+            dateOfBirth,     // YYYY-MM-DD — checked for 18+, never stored
+            consents,        // { healthData: true, terms: true } — two separate, explicit consents
             encryptionMode   // Optional — defaults to 'A'. User may choose 'B' at signup.
         } = req.body;
 
@@ -77,6 +83,25 @@ exports.signup = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "name, email, password, and otp are required"
+            });
+        }
+
+        const age = ageOn(dateOfBirth);
+        if (age === null) {
+            return res.status(400).json({ success: false, message: "Please enter a valid date of birth" });
+        }
+        if (age < MIN_AGE) {
+            return res.status(403).json({
+                success: false,
+                code: "UNDER_AGE",
+                message: `Dr. Aria is only for adults aged ${MIN_AGE} and over. If you'd like to talk to someone now, ${formatHelpline(selectHelplines({ only24x7: true })[0])} is free and confidential.`
+            });
+        }
+
+        if (!hasRequiredConsents(consents)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please agree to how your data is used and to the terms to continue"
             });
         }
 
@@ -131,8 +156,13 @@ exports.signup = async (req, res) => {
             email,
             password:      hashedPassword,
             role:          'Visitor',
+            age,
             encryptionMode: mode,
-            encryptionKeyEncrypted
+            encryptionKeyEncrypted,
+            adultConfirmedAt:        new Date(),
+            healthDataConsentAt:     new Date(),
+            termsAcceptedAt:         new Date(),
+            consentVersion:          CONSENT_VERSION
         });
 
         // ── Delete used OTP ────────────────────────────────────────────────────
@@ -228,7 +258,8 @@ exports.me = async (req, res) => {
             return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        return res.status(200).json({ success: true, user });
+        // The app asks again whenever the privacy notice/terms version has changed.
+        return res.status(200).json({ success: true, user, consentRequired: user.consentVersion !== CONSENT_VERSION });
 
     } catch (err) {
         return res.status(500).json({ success: false, message: "Error fetching user" });
@@ -248,7 +279,7 @@ exports.me = async (req, res) => {
 exports.updateProfile = async (req, res) => {
     try {
         const userId = req.decoded?.userid;
-        const { preferredName, age, city, reportOptIn, encryptionMode } = req.body;
+        const { preferredName, age, city, reportOptIn } = req.body;
 
         const updates = {};
 
@@ -258,7 +289,7 @@ exports.updateProfile = async (req, res) => {
 
         if (age !== undefined) {
             const n = parseInt(age, 10);
-            if (!isNaN(n) && n >= 13 && n <= 120) updates.age = n;
+            if (!isNaN(n) && n >= MIN_AGE && n <= 120) updates.age = n;
         }
 
         if (city !== undefined) {
@@ -266,17 +297,17 @@ exports.updateProfile = async (req, res) => {
         }
 
         if (reportOptIn !== undefined) {
+            // Reflections are written from the stored conversation, which private mode doesn't keep.
+            if (reportOptIn === true) {
+                const current = await User.findById(userId).select('encryptionMode').lean();
+                if (current?.encryptionMode !== 'A') {
+                    return res.status(400).json({ success: false, message: "Weekly reflections aren't available in private mode" });
+                }
+            }
             updates.reportOptIn = Boolean(reportOptIn);
         }
 
-        // Encryption mode: A→B only
-        if (encryptionMode === 'B') {
-            const current = await User.findById(userId).select('encryptionMode').lean();
-            if (current?.encryptionMode === 'A') {
-                updates.encryptionMode         = 'B';
-                updates.encryptionKeyEncrypted = null;  // server discards the key — point of no return
-            }
-        }
+        // Switching to private mode is POST /privacy/switch-to-private (it must purge server copies).
 
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({ success: false, message: "No valid fields to update" });
@@ -315,7 +346,11 @@ exports.refreshToken = async (req, res) => {
             return res.status(401).json({ success: false, message: "No token found" });
         }
 
-        const decoded = jwt.verify(token, process.env.SECRET_KEY);
+        // Same checks as AuthN — a revoked session must not be renewable.
+        const decoded = await verifySession(token);
+        if (!decoded) {
+            return res.status(401).json({ success: false, message: "Invalid or expired token" });
+        }
 
         const msUntilExpiry = (decoded.exp * 1000) - Date.now();
 
@@ -337,7 +372,6 @@ exports.refreshToken = async (req, res) => {
         }).json({ success: true, refreshed: true, message: "Token refreshed" });
 
     } catch (err) {
-        // Expired or tampered token — force re-login
-        return res.status(401).json({ success: false, message: "Invalid or expired token" });
+        return res.status(500).json({ success: false, message: "Error refreshing session" });
     }
 };

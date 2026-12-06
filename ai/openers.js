@@ -14,12 +14,13 @@
  * @param {string|null} preferredName
  * @returns {string}
  */
-const firstSessionOpener = (preferredName = null) => {
-    if (preferredName) {
-        return `Hey ${preferredName}. I'm Dr. Aria.\n\nThis space is yours — whatever you bring here, however you start, there's no wrong way. No agenda, no rush, nothing you need to have figured out.\n\nWhat's been weighing on you?`;
-    }
+// The AI disclosure is a legal requirement (CA SB 243, NY GBL §1702) and must stay in
+// the first message; see docs/design/2026-12-05-encryption-and-crisis-remediation.md.
+const AI_DISCLOSURE = "I'm Dr. Aria, an AI companion, not a doctor or a licensed therapist.";
 
-    return `Hey. I'm Dr. Aria.\n\nThis space is yours — whatever you bring here, however you start, there's no wrong way. No agenda, no rush, nothing you need to have figured out beforehand.\n\nWhat's been weighing on you?`;
+const firstSessionOpener = (preferredName = null) => {
+    const greeting = preferredName ? `Hey ${preferredName}.` : 'Hey.';
+    return `${greeting} ${AI_DISCLOSURE}\n\nThis space is yours — whatever you bring here, however you start, there's no wrong way. No agenda, no rush, nothing you need to have figured out.\n\nWhat's been weighing on you?`;
 };
 
 
@@ -93,6 +94,7 @@ const postCrisisContextInstruction = (crisisLevel, daysSince) => {
 
 
 module.exports = {
+    AI_DISCLOSURE,
     firstSessionOpener,
     gapContextInstruction,
     postCrisisContextInstruction

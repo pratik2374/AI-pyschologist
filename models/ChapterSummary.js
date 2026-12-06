@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 
-// A compressed summary of a block of ~50 messages.
-// Created automatically when messageCount crosses a threshold.
+// A compressed summary of a block of older messages (sizing in ai/memoryConfig.js).
+// Created automatically when the unarchived message count crosses a threshold.
 // Replaces verbatim messages in Dr. Aria's context window for older history.
 // Stored encrypted for Mode A users.
 
@@ -59,6 +59,7 @@ const chapterSummarySchema = new mongoose.Schema(
 );
 
 // ─── Indexes ───────────────────────────────────────────────────────────────────
-chapterSummarySchema.index({ userId: 1, chapterNumber: 1 });
+// Unique: concurrent compressions for the same user cannot both write chapter N.
+chapterSummarySchema.index({ userId: 1, chapterNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model("ChapterSummary", chapterSummarySchema, "chapter_summaries");

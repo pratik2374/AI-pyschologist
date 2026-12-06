@@ -1,103 +1,68 @@
-// Weekly Report Cron Job
-// Runs every Sunday at 08:00 IST (02:30 UTC — India is UTC+5:30).
-// Generates and emails weekly reflections for all opted-in Mode A users.
+// Weekly reflections job (schedule: ai/reportSchedule.js — Sundays 08:00 IST).
 //
-// Design:
-//   - Processes users in batches to avoid memory pressure on large user bases
-//   - Each user is processed independently — one failure does not stop others
-//   - Uses node-cron for scheduling (stays alive with the Express process)
+// Runs every hour and generates each opted-in Mode A user's reflection for the latest
+// scheduled week if it is still missing. That catches up runs missed while the server
+// was down and retries failures, and the unique { userId, weekOf } claim keeps it to
+// one reflection per user per week on any number of instances.
 //
-// Start this by calling startWeeklyReportCron() from index.js.
+// Start with startWeeklyReportCron() from index.js; runWeeklyReports() can be called
+// directly for a manual run.
 
 const cron = require('node-cron');
-const User = require('../models/User');
+const User         = require('../models/User');
+const WeeklyReport = require('../models/WeeklyReport');
 const { generateWeeklyReport } = require('../ai/weeklyReporter');
+const { reportWindow }         = require('../ai/reportSchedule');
 
-// Batch size — process this many users at once before moving to the next batch
-const BATCH_SIZE = 10;
+const SCHEDULE    = '5 * * * *';   // minute 5 of every hour (UTC)
+const CONCURRENCY = 5;             // users generated in parallel (each makes two LLM calls)
 
+let running = false;
 
-/**
- * Runs the weekly report pipeline for all eligible users.
- * Called by the cron schedule and also exportable for manual triggering.
- */
-const runWeeklyReports = async () => {
-    console.log('[WeeklyReport] Starting weekly report run at', new Date().toISOString());
+const runWeeklyReports = async (now = new Date()) => {
+    if (running) return;            // a slow run is still going in this process
+    running = true;
 
-    let processed = 0;
-    let sent      = 0;
-    let skipped   = 0;
+    const window = reportWindow(now);
+    const counts = { ready: 0, empty: 0, exists: 0, ineligible: 0, failed: 0 };
 
     try {
-        // Fetch all opted-in Mode A users with email addresses
-        // We use a cursor-style batch fetch to avoid loading thousands of user IDs at once
-        let offset = 0;
+        const done = await WeeklyReport.distinct('userId', { weekOf: window.weekOf });
+        const due = User.find({ reportOptIn: true, encryptionMode: 'A', _id: { $nin: done } })
+            .select('_id').lean().cursor();
 
-        while (true) {
-            const users = await User
-                .find({
-                    reportOptIn:    true,
-                    encryptionMode: 'A',
-                    email:          { $exists: true, $ne: null }
-                })
-                .select('_id')
-                .skip(offset)
-                .limit(BATCH_SIZE)
-                .lean();
-
-            if (users.length === 0) break;
-
-            // Process each user in this batch (in parallel within the batch)
-            const results = await Promise.allSettled(
-                users.map(u => generateWeeklyReport(u._id))
-            );
-
-            for (const result of results) {
-                processed++;
-                if (result.status === 'fulfilled' && result.value === true) {
-                    sent++;
-                } else {
-                    skipped++;
+        let batch = [];
+        const flush = async () => {
+            const results = await Promise.allSettled(batch.map(id => generateWeeklyReport(id, window)));
+            results.forEach((result, i) => {
+                if (result.status === 'fulfilled') counts[result.value]++;
+                else {
+                    counts.failed++;
+                    console.error(`[WeeklyReport] Failed for user ${batch[i]} (will retry next hour):`, result.reason?.message);
                 }
-            }
+            });
+            batch = [];
+        };
 
-            offset += users.length;
-
-            // Stop if we got fewer than BATCH_SIZE — we've reached the end
-            if (users.length < BATCH_SIZE) break;
+        for await (const user of due) {
+            batch.push(user._id);
+            if (batch.length === CONCURRENCY) await flush();
         }
+        if (batch.length) await flush();
 
+        if (counts.ready || counts.empty || counts.failed) {
+            console.log(`[WeeklyReport] Week of ${window.weekOf.toISOString().slice(0, 10)}:`, counts);
+        }
     } catch (err) {
-        console.error('[WeeklyReport] Fatal error during run:', err.message);
+        console.error('[WeeklyReport] Run failed:', err.message);
+    } finally {
+        running = false;
     }
-
-    console.log(`[WeeklyReport] Done. Processed: ${processed}, Sent: ${sent}, Skipped/failed: ${skipped}`);
 };
 
-
-/**
- * Starts the weekly cron job.
- * Call once from index.js at server startup.
- *
- * Schedule: Every Sunday at 08:00 IST = 02:30 UTC
- * Cron format: minute hour dayOfWeek
- *   30 2 * * 0   → 02:30 UTC, every Sunday
- */
 const startWeeklyReportCron = () => {
-    // Validate cron is available
-    if (!cron.validate('30 2 * * 0')) {
-        console.error('[WeeklyReport] Invalid cron expression — cron job not started.');
-        return;
-    }
-
-    cron.schedule('30 2 * * 0', async () => {
-        await runWeeklyReports();
-    }, {
-        timezone: 'UTC'
-    });
-
-    console.log('[WeeklyReport] Cron job scheduled — runs every Sunday at 02:30 UTC (08:00 IST).');
+    cron.schedule(SCHEDULE, () => runWeeklyReports(), { timezone: 'UTC' });
+    console.log('[WeeklyReport] Hourly job scheduled — reflections are due Sundays 08:00 IST and caught up if missed.');
 };
-
 
 module.exports = { startWeeklyReportCron, runWeeklyReports };

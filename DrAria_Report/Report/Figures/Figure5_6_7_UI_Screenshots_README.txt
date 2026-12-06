@@ -1,30 +1,41 @@
-UI SCREENSHOTS — PLACE FILES HERE
+UI SCREENSHOTS & FIGURE ASSETS
 ===================================
 
-The following three screenshots are referenced as Figure 5, Figure 6, and Figure 7
-in the IEEE report (Dr_Aria_IEEE_Report.docx).
+All figures for the Dr. Aria IEEE Report (Dr_Aria_IEEE_Report.docx) have been fully fixed, generated at 300 DPI, and embedded directly into the report:
 
-Please save the screenshots with these exact filenames in this folder:
+1. Figure 1: System Architecture
+   - Script: Figure1_System_Architecture.py
+   - Output: Figure1_System_Architecture.png (300 DPI) & .svg
+   - Status: Overlaps eliminated across all 7 MongoDB collection nodes. Clean multi-tier layout.
 
-  Figure5_Breathing_Screen.png
-    → The initial "Take a deep breath." screen with soft sage orb on cream background
+2. Figure 2: Message Processing Pipeline & Memory Hierarchy
+   - Script: Figure2_Conversation_Flow.py
+   - Output: Figure2_Conversation_Flow.png (300 DPI) & .svg
+   - Status: Clean layout; performance callouts aligned with measured Table I empirical benchmarks (median TTFT 2,316 ms, 18.0 tok/s).
 
-  Figure6_Encryption_Choice.png
-    → The "How should we remember this?" screen showing
-      "A Continuous Thread" (Mode A) vs "The Present Moment" (Mode B)
+3. Figure 3: Silent Clinical Observer Pipeline & Four-Level Crisis Detection
+   - Script: Figure3_Observer_Pipeline.py
+   - Output: Figure3_Observer_Pipeline.png (300 DPI) & .svg
+   - Status: Critical vertical overlap between Level 4 Imminent Risk and Core Design Principle eliminated. Generous margins and clear badge hierarchy.
 
-  Figure7_Chat_Interface.png
-    → The handwritten diary-style chat interface showing
-      "ARIA IS PRESENT" indicator and cursive conversation text
+4. Figure 4: AES-256-GCM Dual Encryption Architecture
+   - Script: Figure4_Encryption_Architecture.py
+   - Output: Figure4_Encryption_Architecture.png (300 DPI) & .svg
+   - Status: Clean two-layer key derivation diagram contrasting Mode A (Server-Assisted) and Mode B (Zero-Knowledge) with explicit wire format.
 
-These were captured from the live deployment at:
-  https://ai-pyschologist.vercel.app/
+5. Figure 5: Somatic Intake Mindfulness Threshold
+   - Generator: generate_ui_figures.py
+   - Output: Figure5_Breathing_Screen.png (300 DPI)
+   - Status: Recreated high-fidelity UI of the breathing screen (#F7F5F0 cream background, pulsing sage orb, serif typography).
 
-How to capture them:
-  1. Open the URL above in Chrome
-  2. Press F12 → Device Toolbar → set to 1440x900
-  3. Navigate to each screen and press Ctrl+Shift+P → "Capture screenshot"
-  4. Save with the filenames listed above
+6. Figure 6: Relational Cryptographic Consent
+   - Generator: generate_ui_figures.py
+   - Output: Figure6_Encryption_Choice.png (300 DPI)
+   - Status: Recreated high-fidelity UI of Mode A ("A Continuous Thread") vs Mode B ("The Present Moment") selection screen with "Enter the Room" action button.
 
-Once placed here, insert them into the DOCX report at the
-"[INSERT FIGURE 5/6/7 HERE]" markers in Section III.H.
+7. Figure 7: Manuscript Diary-Style Conversational Interface
+   - Generator: generate_ui_figures.py
+   - Output: Figure7_Chat_Interface.png (300 DPI)
+   - Status: Recreated high-fidelity UI of the live chat interface with floating cursive text on cream paper, "ARIA IS PRESENT" indicator, "Take your time..." placeholder, and "Share" button.
+
+All 7 figures are embedded directly in the DOCX file (Dr_Aria_IEEE_Report.docx). Zero placeholders remain.

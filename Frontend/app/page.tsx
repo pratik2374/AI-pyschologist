@@ -3,7 +3,19 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Wind, EyeOff, Feather } from 'lucide-react';
-import axios from 'axios';
+import { errorMessage, requestOtp, signup, type EncryptionMode } from '@/lib/api';
+import ConsentCheckboxes from '@/components/ConsentCheckboxes';
+
+const MIN_AGE = 18;
+
+// Mirrors the server rule (utils/eligibility.js) so under-18s learn before the OTP step.
+const isAdult = (dateOfBirth: string) => {
+  const dob = new Date(`${dateOfBirth}T00:00:00Z`);
+  if (Number.isNaN(dob.getTime())) return false;
+  const adultFrom = new Date(dob);
+  adultFrom.setUTCFullYear(dob.getUTCFullYear() + MIN_AGE);
+  return adultFrom.getTime() <= Date.now();
+};
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -13,13 +25,13 @@ export default function OnboardingScreen() {
     preferredName: '',
     email: '',
     password: '',
-    encryptionMode: 'A',
+    dateOfBirth: '',
+    encryptionMode: 'A' as EncryptionMode,
     otp: ''
   });
+  const [consents, setConsents] = useState({ healthData: false, terms: false });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
   useEffect(() => {
     if (step === 0) {
@@ -36,10 +48,10 @@ export default function OnboardingScreen() {
       }
       setLoading(true);
       setError('');
-      await axios.post(`${apiUrl}/auth/generate-otp`, { email: formData.email });
+      await requestOtp(formData.email);
       setStep(4); // Move to OTP step
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to send OTP.');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to send OTP.'));
     } finally {
       setLoading(false);
     }
@@ -54,21 +66,19 @@ export default function OnboardingScreen() {
       setLoading(true);
       setError('');
       
-      const payload = {
+      await signup({
         name: formData.name,
         preferredName: formData.preferredName || formData.name,
         email: formData.email,
         password: formData.password,
         otp: formData.otp,
+        dateOfBirth: formData.dateOfBirth,
+        consents,
         encryptionMode: formData.encryptionMode
-      };
-      
-      await axios.post(`${apiUrl}/auth/signup`, payload, {
-        withCredentials: true
       });
       router.push('/chat');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to create account.');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create account.'));
     } finally {
       setLoading(false);
     }
@@ -89,7 +99,7 @@ export default function OnboardingScreen() {
         {step > 0 && (
           <div className="text-center mb-16">
             <h1 className="text-4xl font-serif text-[#3A423C] tracking-wide mb-3">Aria</h1>
-            <p className="text-[#6B7567] text-xs tracking-[0.2em] uppercase">I'm here to listen</p>
+            <p className="text-[#6B7567] text-xs tracking-[0.2em] uppercase">I&apos;m here to listen</p>
           </div>
         )}
 
@@ -123,17 +133,28 @@ export default function OnboardingScreen() {
                 placeholder="A secret phrase (Password)" 
                 value={formData.password}
                 onChange={e => setFormData({...formData, password: e.target.value})}
-                className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-lg text-center font-serif text-[#2C332E]" 
+                className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-lg text-center font-serif text-[#2C332E]"
               />
+              <label className="block text-center">
+                <span className="block text-xs uppercase tracking-[0.2em] text-[#8A9386] mb-2">Date of birth (18 or over)</span>
+                <input
+                  type="date"
+                  value={formData.dateOfBirth}
+                  onChange={e => setFormData({...formData, dateOfBirth: e.target.value})}
+                  className="date-centered w-full bg-transparent border-b border-[#D5D0C5]/60 py-3 px-2 focus:outline-none focus:border-[#5C7060] transition-colors text-lg text-center font-serif text-[#2C332E]"
+                />
+              </label>
             </div>
-            
-            <button 
+
+            <button
               onClick={() => {
-                if(formData.name && formData.email && formData.password) {
+                if (!formData.name || !formData.email || !formData.password || !formData.dateOfBirth) {
+                  setError('Please fill in all fields to continue.');
+                } else if (!isAdult(formData.dateOfBirth)) {
+                  setError(`Dr. Aria is only for adults aged ${MIN_AGE} and over. If you'd like to talk to someone now, tap "Get help now" above — those lines are free.`);
+                } else {
                   setError('');
                   setStep(2);
-                } else {
-                  setError('Please fill in all fields to continue.');
                 }
               }}
               className="w-full mt-12 text-[#5C7060] py-4 flex items-center justify-center gap-2 hover:text-[#3A423C] transition-all tracking-widest uppercase text-sm"
@@ -174,7 +195,7 @@ export default function OnboardingScreen() {
                   </div>
                 </div>
                 <p className="text-[#6B7567] text-sm leading-relaxed pr-4">
-                  I will remember our past conversations, allowing me to understand your journey over time and reflect on your growth.
+                  I will remember our past conversations, encrypted on our servers, so I can understand your journey over time and reflect on your growth.
                 </p>
               </div>
 
@@ -190,18 +211,20 @@ export default function OnboardingScreen() {
                 <div className="flex justify-between items-start mb-4">
                   <div className="flex items-center gap-3">
                     <EyeOff className={`w-5 h-5 ${formData.encryptionMode === 'B' ? 'text-[#3A423C]' : 'text-[#8A9386]'}`} />
-                    <h3 className="font-serif text-lg text-[#3A423C]">The Present Moment</h3>
+                    <h3 className="font-serif text-lg text-[#3A423C]">Private to This Device</h3>
                   </div>
                 </div>
                 <p className="text-[#6B7567] text-sm leading-relaxed pr-4">
-                  A blank slate every time. I forget everything the moment you leave. Pure confidentiality, just for today.
+                  Encrypted and kept only in this browser. Our servers keep nothing you write, though I still read each message to reply. Clearing this browser&apos;s data erases your history unless you download an encrypted backup.
                 </p>
               </div>
             </div>
 
-            <button 
+            <ConsentCheckboxes value={consents} onChange={setConsents} />
+
+            <button
               onClick={handleRequestOtp}
-              disabled={loading}
+              disabled={loading || !consents.healthData || !consents.terms}
               className="w-full mt-8 bg-[#3A423C] text-[#F7F5F0] rounded-full py-4 hover:bg-[#2C332E] transition-all font-serif text-lg tracking-wide shadow-lg shadow-[#3A423C]/10 disabled:opacity-50"
             >
               {loading ? "Preparing..." : "Enter the Room"}
@@ -213,18 +236,22 @@ export default function OnboardingScreen() {
         {step === 4 && (
           <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-1000">
             <div className="text-center space-y-3">
-              <h2 className="text-2xl font-serif text-[#3A423C]">Verify It's You</h2>
+              <h2 className="text-2xl font-serif text-[#3A423C]">Verify It&apos;s You</h2>
               <p className="text-[#6B7567] text-sm">Please enter the 6-digit code sent to your email.</p>
             </div>
             
             <div className="space-y-6 flex flex-col items-center">
               <input 
-                type="text" 
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                aria-label="6-digit code"
                 maxLength={6}
-                placeholder="------" 
+                placeholder="------"
                 value={formData.otp}
-                onChange={e => setFormData({...formData, otp: e.target.value})}
-                className="w-32 bg-transparent border-b-2 border-[#D5D0C5] py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-3xl tracking-[0.5em] text-center font-serif text-[#2C332E]" 
+                onChange={e => setFormData({...formData, otp: e.target.value.replace(/\D/g, '')})}
+                // pl adds the letter-spacing that trails the last digit, so the code sits centred.
+                className="w-full max-w-[18rem] bg-transparent border-b-2 border-[#D5D0C5] py-4 pr-2 pl-[calc(0.5rem+0.5em)] focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-3xl tracking-[0.5em] text-center font-serif text-[#2C332E]"
               />
             </div>
             

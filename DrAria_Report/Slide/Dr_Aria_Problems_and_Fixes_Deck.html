@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dr. Aria — Problems we faced and how we fixed them</title>
+<style>
+:root{--bg:#F7F5F0;--paper:#FFFDF9;--ink:#2F3631;--muted:#6B7567;--sage:#5C7060;--sagel:#DDE4DA;--line:#D5D0C5;
+--clay:#A05050;--clayl:#F4E6E3;--amber:#B8893C;--amberl:#F6EEDD;--blue:#5B6F80;--bluel:#E4E9EE;
+--serif:Georgia,"Iowan Old Style","Palatino Linotype",serif;--sans:system-ui,"Segoe UI",Inter,Roboto,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#E7E3DB;overflow:hidden;font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased}
+#viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#deck{width:1280px;height:720px;position:relative;flex:none;transform-origin:center center}
+.slide{position:absolute;inset:0;background:var(--bg);padding:52px 72px 60px;display:none;flex-direction:column;
+  box-shadow:0 12px 48px rgba(47,54,49,.12);overflow:hidden}
+.slide.active{display:flex}
+.kicker{font-size:13px;letter-spacing:.2em;text-transform:uppercase;color:var(--sage);font-weight:600;margin:0 0 12px}
+.kicker.clay{color:var(--clay)}
+h1,h2,h3{font-family:var(--serif);font-weight:400;margin:0;letter-spacing:-.01em}
+h2{font-size:38px;line-height:1.15;margin-bottom:26px}
+h3{font-size:22px;margin-bottom:10px}
+.body{flex:1;display:flex;flex-direction:column;justify-content:center;min-height:0}
+.foot{position:absolute;left:72px;right:72px;bottom:22px;display:flex;justify-content:space-between;font-size:12px;
+  color:#8A9386;letter-spacing:.08em}
+.flow{display:block;overflow:visible;margin:0 auto;max-width:100%;height:auto;font-family:var(--sans)}
+.caption{font-size:15px;color:var(--muted);text-align:center;margin-top:14px}
+.src{font-size:12px;color:#8A9386;margin-top:18px}
+p{margin:0}
+.lead{font-size:20px;line-height:1.5;color:var(--muted)}
+/* title slide */
+.title-slide{justify-content:center}
+.title-slide h1{font-size:88px;line-height:1;color:var(--ink)}
+.title-slide .sub{font-family:var(--serif);font-size:26px;color:var(--muted);margin-top:22px;max-width:720px;line-height:1.35}
+.title-slide .rule{width:72px;height:3px;background:var(--sage);margin:34px 0 22px}
+.title-slide .team{font-size:16px;color:var(--ink);letter-spacing:.02em}
+.title-slide .aff{font-size:14px;color:var(--muted);margin-top:6px}
+.orb{position:absolute;right:110px;top:50%;width:300px;height:300px;margin-top:-150px;border-radius:50%;
+  background:radial-gradient(circle at 40% 38%,#E9EFE6 0%,#C9D5C5 48%,#A9BBA6 100%);opacity:.9}
+.orb::after{content:"";position:absolute;inset:-34px;border-radius:50%;border:1.5px solid #C9D5C5}
+/* stats */
+.stats{display:grid;gap:40px}
+.stat .num{font-family:var(--serif);font-size:60px;line-height:1;color:var(--sage)}
+.stat .num.clay{color:var(--clay)}.stat .num.blue{color:var(--blue)}.stat .num.amber{color:var(--amber)}
+.stat .lab{font-size:17px;color:var(--muted);margin-top:12px;line-height:1.4}
+.stat{border-top:1.5px solid var(--line);padding-top:22px}
+/* two columns */
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:56px}
+.col h3{display:flex;align-items:center;gap:10px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:var(--sage)}
+.dot.clay{background:var(--clay)}.dot.blue{background:var(--blue)}.dot.amber{background:var(--amber)}
+ul.clean{list-style:none;margin:0;padding:0}
+ul.clean li{font-size:20px;line-height:1.35;padding:13px 0;border-bottom:1px solid var(--line)}
+ul.clean li:last-child{border-bottom:0}
+/* tiles */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.tile{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:22px 20px;min-height:150px}
+.tile .t{font-family:var(--serif);font-size:20px;margin-bottom:10px}
+.tile .d{font-size:15px;color:var(--muted);line-height:1.45}
+.tile .bar{width:28px;height:3px;background:var(--sage);margin-bottom:16px;border-radius:2px}
+.tile.clay .bar{background:var(--clay)}.tile.blue .bar{background:var(--blue)}.tile.amber .bar{background:var(--amber)}
+/* ladder */
+.ladder{display:flex;flex-direction:column;gap:8px}
+.rung{display:grid;grid-template-columns:64px 230px 1fr 150px;align-items:center;gap:20px;border-radius:12px;
+  padding:13px 20px;background:var(--paper);border:1px solid var(--line)}
+.rung .lv{font-family:var(--serif);font-size:30px;line-height:1}
+.rung .nm{font-size:16px;font-weight:600}
+.rung .do{font-size:15px;color:var(--muted);line-height:1.4}
+.rung .ui{font-size:13px;text-transform:uppercase;letter-spacing:.12em;text-align:right;color:var(--muted)}
+.rung.l0 .lv{color:#8A9386}.rung.l1 .lv{color:var(--sage)}.rung.l2 .lv{color:var(--amber)}
+.rung.l3 .lv,.rung.l4 .lv{color:var(--clay)}
+.rung.l4{background:var(--clayl);border-color:#E2C6C1}
+.lines{display:flex;gap:28px;margin-top:20px;font-size:14px;color:var(--muted);flex-wrap:wrap}
+.lines b{color:var(--ink);font-weight:600}
+/* problem rows */
+.ptable{display:grid;grid-template-columns:1.1fr 1fr 1.15fr;column-gap:28px}
+.ptable .hd{font-size:13px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;padding-bottom:10px;border-bottom:2px solid var(--line)}
+.ptable .hd.p{color:var(--clay)}.ptable .hd.w{color:var(--amber)}.ptable .hd.f{color:var(--sage)}
+.ptable .c{font-size:16px;line-height:1.4;padding:13px 0;border-bottom:1px solid var(--line)}
+.ptable .c.p{color:var(--ink)}.ptable .c.w{color:var(--muted)}.ptable .c.f{color:var(--ink)}
+.ptable .c.f::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--sage);margin-right:9px;vertical-align:2px}
+.ptable .c.p::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--clay);margin-right:9px;vertical-align:2px}
+/* build cards */
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:18px 22px}
+.card .t{font-family:var(--serif);font-size:20px;margin-bottom:10px}
+.card .r{display:grid;grid-template-columns:78px 1fr;gap:10px;font-size:14.5px;line-height:1.4;padding:3px 0}
+.card .k{font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;padding-top:2px}
+.k.s{color:var(--clay)}.k.c{color:var(--amber)}.k.f{color:var(--sage)}.k.l{color:var(--blue)}
+.card .v{color:var(--ink)}.card .v.m{color:var(--muted)}
+/* before / after */
+.ba{display:grid;grid-template-columns:1.3fr 1fr 40px 1fr;align-items:center;row-gap:0}
+.ba > div{padding:9px 0;border-bottom:1px solid var(--line)}
+.ba .m{font-size:17px;color:var(--ink)}
+.ba .b{font-family:var(--serif);font-size:26px;color:var(--clay)}
+.ba .a{font-family:var(--serif);font-size:26px;color:var(--sage)}
+.ba .x{color:#B9B2A4;font-size:20px;text-align:center}
+.ba .h{font-size:13px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;color:var(--muted);border-bottom:2px solid var(--line)}
+.pill{display:inline-block;font-size:13px;padding:5px 12px;border-radius:99px;background:var(--sagel);color:#3F4D43;margin:0 8px 8px 0}
+.pill.clay{background:var(--clayl);color:#7A3F3F}.pill.amber{background:var(--amberl);color:#6E5726}.pill.blue{background:var(--bluel);color:#3F4F5C}
+.quote{font-family:var(--serif);font-size:30px;line-height:1.35;color:var(--ink);max-width:900px}
+.small{font-size:15px;color:var(--muted);line-height:1.5}
+/* chrome */
+.chrome{position:fixed;z-index:5}
+#bar{left:0;bottom:0;height:3px;background:var(--sage);transition:width .25s ease}
+#count{right:18px;bottom:12px;font-size:12px;color:#8A9386;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+#hint{left:18px;bottom:12px;font-size:12px;color:#A39D90}
+@media (prefers-reduced-motion:reduce){#bar{transition:none}}
+@media print{
+  @page{size:1280px 720px;margin:0}
+  html,body{background:none;overflow:visible;height:auto}
+  #viewport{position:static;display:block}
+  #deck{transform:none!important;width:1280px;height:auto}
+  .slide{display:flex!important;position:relative;inset:auto;width:1280px;height:720px;box-shadow:none;break-after:page;page-break-after:always}
+  .chrome{display:none}
+}
+</style>
+</head>
+<body>
+<div id="viewport"><main id="deck" aria-label="Dr. Aria — Problems we faced and how we fixed them">
+<section class="slide title-slide"><div class="orb" aria-hidden="true"></div>
+<p class="kicker clay">Engineering retrospective</p>
+<h1 style="font-size:72px">Problems we faced,<br>and how we fixed them</h1>
+<div class="rule" style="background:var(--clay)"></div>
+<p class="team">Dr. Aria · Pratik Gond · Neha Roy · Kush Bohare</p>
+<p class="aff">NIT Kurukshetra · December 2026</p><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>01</span></div></section><section class="slide "><p class="kicker clay">Where we started</p><h2>Three audits, checked against the code</h2><div class="body">
+<div class="stats" style="grid-template-columns:repeat(4,1fr);gap:30px">
+ <div class="stat"><div class="num clay">85,669</div><div class="lab">characters of system prompt, nine modules, sent every turn</div></div>
+ <div class="stat"><div class="num clay">1 in 5</div><div class="lab">messages checked for crisis, and only after the reply</div></div>
+ <div class="stat"><div class="num clay">3</div><div class="lab">places where encryption silently fell back to plaintext</div></div>
+ <div class="stat"><div class="num clay">0</div><div class="lab">unit tests, age gate, consent records or AI disclosure</div></div>
+</div>
+<p class="small" style="margin-top:40px">Audits covered endpoints and frontend, AI and clinical quality, and proposed fixes. We verified each claim; some were corrected, and new issues were found.</p></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>02</span></div></section><section class="slide "><p class="kicker clay">Starting problems · memory</p><h2>The amnesia gap</h2><div class="body"><svg class="flow " viewBox="0 0 1136 330" width="1136" height="330" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="s1-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C857A"/></marker><marker id="s1-clay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A05050"/></marker><marker id="s1-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5C7060"/></marker><marker id="s1-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5B6F80"/></marker><marker id="s1-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B8893C"/></marker></defs><text x="0" y="30" text-anchor="start" font-size="13" font-weight="700" fill="#A05050" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">BEFORE</text><text x="0" y="52" text-anchor="start" font-size="13" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">at message 45</text><rect x="200" y="14" width="300.0" height="50" rx="8" fill="#F4E6E3" stroke="#A05050" stroke-width="1.5"/><rect x="504.0" y="14" width="596.0" height="50" rx="8" fill="#E6ECE3" stroke="#5C7060" stroke-width="1.5"/><text x="350.0" y="45" text-anchor="middle" font-size="14" font-weight="600" fill="#7A4A4A" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">msgs 1–15: in neither memory</text><text x="800.0" y="45" text-anchor="middle" font-size="14" font-weight="600" fill="#4F5E53" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">msgs 16–45: verbatim window (30)</text><text x="200" y="92" text-anchor="start" font-size="13.5" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">Window held 30 messages, but compression waited for 50 and ran only inside the observer.</text><text x="0" y="170" text-anchor="start" font-size="13" font-weight="700" fill="#5C7060" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">AFTER</text><text x="0" y="192" text-anchor="start" font-size="13" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">at message 45</text><rect x="200" y="154" width="400.0" height="50" rx="8" fill="#E4E9EE" stroke="#5B6F80" stroke-width="1.5"/><rect x="604.0" y="154" width="496.0" height="50" rx="8" fill="#E6ECE3" stroke="#5C7060" stroke-width="1.5"/><text x="400.0" y="185" text-anchor="middle" font-size="14" font-weight="600" fill="#4B5C6B" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">msgs 1–20: chapter summary</text><text x="850.0" y="185" text-anchor="middle" font-size="14" font-weight="600" fill="#4F5E53" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">msgs 21–45: verbatim</text><text x="200" y="232" text-anchor="start" font-size="13.5" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">More than 40 unsummarised → oldest 20 become a chapter, checked every turn; window up to 60.</text><text x="200" y="256" text-anchor="start" font-size="13.5" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">Messages are archived only after the chapter is saved. An invariant test simulates 500 turns.</text><line x1="200" y1="300" x2="1100" y2="300" stroke="#D5D0C5"/><line x1="210.0" y1="296" x2="210.0" y2="304" stroke="#B9B2A4"/><text x="210.0" y="322" text-anchor="middle" font-size="12" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">#1</text><line x1="490.0" y1="296" x2="490.0" y2="304" stroke="#B9B2A4"/><text x="490.0" y="322" text-anchor="middle" font-size="12" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">#15</text><line x1="590.0" y1="296" x2="590.0" y2="304" stroke="#B9B2A4"/><text x="590.0" y="322" text-anchor="middle" font-size="12" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">#20</text><line x1="790.0" y1="296" x2="790.0" y2="304" stroke="#B9B2A4"/><text x="790.0" y="322" text-anchor="middle" font-size="12" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">#30</text><line x1="1090.0" y1="296" x2="1090.0" y2="304" stroke="#B9B2A4"/><text x="1090.0" y="322" text-anchor="middle" font-size="12" font-weight="400" fill="#6B7567" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">#45</text></svg></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>03</span></div></section><section class="slide "><p class="kicker clay">Starting problems · memory and architecture</p><h2>Memory that forgot, and races that duplicated</h2><div class="body"><div class="ptable"><div class="hd p">Problem</div><div class="hd w">Why it mattered</div><div class="hd f">Fix</div><div class="c p">Profile built only after 25 messages</div><div class="c w">Session one had no profile at all</div><div class="c f">Observer every 3rd message; profile on its first run</div><div class="c p">Overlapping compressions</div><div class="c w">Duplicate chapter numbers</div><div class="c f">One compression per user; unique user + chapter index</div><div class="c p">Private mode: user message appended twice</div><div class="c w">Model saw a confused history</div><div class="c f">Context must end with the user message, else 400</div><div class="c p">Private mode: replies labelled &quot;aria&quot;</div><div class="c w">Server dropped Dr. Aria&#x27;s turns</div><div class="c f">Standard user / assistant roles</div><div class="c p">Private mode ciphertext sent to compression</div><div class="c w">Summaries of unreadable text</div><div class="c f">Private mode never compressed on the server</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>04</span></div></section><section class="slide "><p class="kicker clay">Starting problems · AI and prompt</p><h2>A prompt that worked against itself</h2><div class="body"><div class="ptable"><div class="hd p">Problem</div><div class="hd w">Why it mattered</div><div class="hd f">Fix</div><div class="c p">85k-character prompt, nine modules</div><div class="c w">Long inputs and many rules are followed less reliably</div><div class="c f">Four sections, 8,862 characters (~2.2k tokens)</div><div class="c p">35+ &quot;DO NOT&quot; rules</div><div class="c w">&quot;Reduce X&quot; barely moves LLM behaviour</div><div class="c f">Positive &quot;do Y when Z&quot; rules</div><div class="c p">Direct questions deflected</div><div class="c w">Users asked for help and got riddles</div><div class="c f">Answer first; ask before advising someone venting</div><div class="c p">&quot;Right&quot; examples were the bad outputs</div><div class="c w">The model copied their cryptic lines</div><div class="c f">New examples; no overlap with test conversations</div><div class="c p">Three therapy styles, no routing; temperature 0.75 hard-coded</div><div class="c w">Inconsistent tone</div><div class="c f">One reply method; temperature 0.5 from .env</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>05</span></div></section><section class="slide "><p class="kicker clay">Starting problems · crisis safety</p><h2>Crisis handling arrived too late</h2><div class="body"><div class="ptable"><div class="hd p">Problem</div><div class="hd w">Why it mattered</div><div class="hd f">Fix</div><div class="c p">Detected after the reply, every 5th message</div><div class="c w">The reply to a disclosure knew nothing of it</div><div class="c f">Screen and classifier before every reply</div><div class="c p">Flags never closed; passive ideation labelled &quot;low&quot;</div><div class="c w">Stale or wrong risk in every prompt</div><div class="c f">Levels 0–4 by rules; 6 h episode; 14-day decay</div><div class="c p">Four different helpline lists, some wrong</div><div class="c w">A wrong number at the worst moment</div><div class="c f">One verified list; Tele-MANAS 14416 first</div><div class="c p">Contact email a TODO; banner a static mock</div><div class="c w">Safety features that did not exist</div><div class="c f">Chip from level 2, banner at 4, ask-first contact</div><div class="c p">Plan said &quot;second level 3 means level 4&quot;</div><div class="c w">Over-escalation, not supported by research</div><div class="c f">Dropped; retraction never lowers below 2</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>06</span></div></section><section class="slide "><p class="kicker clay">Starting problems · privacy and encryption</p><h2>Promises the code did not keep</h2><div class="body"><div class="ptable"><div class="hd p">Problem</div><div class="hd w">Why it mattered</div><div class="hd f">Fix</div><div class="c p">&quot;Zero-knowledge&quot; mode stored plaintext</div><div class="c w">The core privacy promise was false</div><div class="c f">Device-only: encrypted in the browser, server stores none</div><div class="c p">Silent plaintext fallback in 3 places</div><div class="c w">Sensitive text stored readable on error</div><div class="c f">One vault; errors throw</div><div class="c p">Derived clinical notes unencrypted</div><div class="c w">The most sensitive inferences exposed</div><div class="c f">Sealed; levels and dates stay queryable</div><div class="c p">Ciphertext not bound to its owner</div><div class="c w">Records could be swapped unnoticed</div><div class="c f">&quot;v1:&quot; format, user id as AES-GCM AAD</div><div class="c p">Switching to private mode destroyed history</div><div class="c w">Silent, permanent data loss</div><div class="c f">Save to the browser first, then delete</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>07</span></div></section><section class="slide "><p class="kicker clay">Starting problems · accounts, app and compliance</p><h2>A demo, not yet a product</h2><div class="body"><div class="ptable"><div class="hd p">Problem</div><div class="hd w">Why it mattered</div><div class="hd f">Fix</div><div class="c p">Models hard-coded, silent fallback to GPT-4o</div><div class="c w">Cost and behaviour changed unnoticed</div><div class="c f">Models in .env; server refuses to start if missing</div><div class="c p">Reset did not sign out other devices</div><div class="c w">7-day sessions outlived a reset</div><div class="c f">Hashed single-use 10-min tokens; old sessions rejected</div><div class="c p">Profile, dashboard and contact were mock UI</div><div class="c w">Features looked real but did nothing</div><div class="c f">One typed API client; every screen wired</div><div class="c p">No AI label, age gate or consent</div><div class="c w">Legal exposure in India, California, New York</div><div class="c f">AI disclosure, 18+ gate, versioned consents</div><div class="c p">Weekly report emailed in full, no catch-up</div><div class="c w">Sensitive text in inboxes; missed weeks</div><div class="c f">Letter read in app; notice-only email; hourly catch-up</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>08</span></div></section><section class="slide "><p class="kicker clay">Starting problems · reading the audits critically</p><h2>Not every proposed fix was right</h2><div class="body">
+<div class="cols">
+ <div class="col"><h3><span class="dot clay"></span>We did not adopt</h3><ul class="clean">
+  <li>A 30 / 15 memory fix that still left a gap</li>
+  <li>A prompt forcing a question in every reply</li>
+  <li>An example that invented a fact</li>
+  <li>An unverifiable "400% better" statistic</li></ul></div>
+ <div class="col"><h3><span class="dot"></span>We found instead</h3><ul class="clean">
+  <li>The real cause of the cryptic tone: the examples</li>
+  <li>Sources misquoted inside the old prompt</li>
+  <li>Prefix caching already happens above 1,024 tokens</li>
+  <li>True zero-knowledge is impossible with a hosted model</li></ul></div>
+</div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>09</span></div></section><section class="slide "><p class="kicker clay">While building · the big one</p><h2>Why the PC froze</h2><div class="body">
+<div style="display:grid;grid-template-columns:560px 1fr;gap:64px;align-items:center">
+ <svg class="flow " viewBox="0 0 560 430" width="560" height="430" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="s2-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C857A"/></marker><marker id="s2-clay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A05050"/></marker><marker id="s2-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5C7060"/></marker><marker id="s2-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5B6F80"/></marker><marker id="s2-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B8893C"/></marker></defs><rect x="150" y="0" width="260" height="70" rx="12" fill="#FFFDF9" stroke="#CFC9BC" stroke-width="1.5"/><text x="280.0" y="28.5" text-anchor="middle" font-size="15" font-weight="600" fill="#2F3631">Frontend rebuilds</text><text x="280.0" y="50.5" text-anchor="middle" font-size="13" fill="#6B7567">Next rewrites .next (614 MB)</text><rect x="150" y="110" width="260" height="70" rx="12" fill="#F6EEDD" stroke="#B8893C" stroke-width="1.5"/><text x="280.0" y="138.5" text-anchor="middle" font-size="15" font-weight="600" fill="#2F3631">nodemon sees a change</text><text x="280.0" y="160.5" text-anchor="middle" font-size="13" fill="#76602F">it watched the whole repo</text><rect x="150" y="220" width="260" height="70" rx="12" fill="#F4E6E3" stroke="#A05050" stroke-width="1.5"/><text x="280.0" y="248.5" text-anchor="middle" font-size="15" font-weight="600" fill="#2F3631">Backend restarts</text><text x="280.0" y="270.5" text-anchor="middle" font-size="13" fill="#7A4A4A">new DB connection, cron again</text><path d="M 280 70 L 280 110" fill="none" stroke="#B8893C" stroke-width="1.7" marker-end="url(#s2-amber)"/><path d="M 280 180 L 280 220" fill="none" stroke="#A05050" stroke-width="1.7" marker-end="url(#s2-clay)"/><text x="430" y="150" text-anchor="start" font-size="13" font-weight="600" fill="#A05050" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">on every</text><text x="430" y="168" text-anchor="start" font-size="13" font-weight="600" fill="#A05050" paint-order="stroke" stroke="#F7F5F0" stroke-width="5" stroke-linejoin="round">rebuild</text><rect x="0" y="330" width="560" height="96" rx="12" fill="#F7F5F0" stroke="#B9B2A4" stroke-width="1.5" stroke-dasharray="6 5"/><text x="280.0" y="362.5" text-anchor="middle" font-size="15" font-weight="600" fill="#2F3631">Also: Turbopack treated the whole repo as root</text><text x="280.0" y="384.5" text-anchor="middle" font-size="13" fill="#6B7567">two lockfiles → watched 17,051 files incl. .venv,</text><text x="280.0" y="402.5" text-anchor="middle" font-size="13" fill="#6B7567">and resolved Tailwind from the wrong node_modules</text></svg>
+ <div>
+  <ul class="clean">
+   <li>Pin <code>turbopack.root</code> to Frontend</li>
+   <li>nodemon watches backend folders only</li>
+   <li>Gradients instead of animated blur layers</li>
+   <li>Delete the stale build cache</li></ul>
+  <div class="stats" style="grid-template-columns:1fr 1fr;gap:24px;margin-top:26px">
+   <div class="stat"><div class="num" style="font-size:44px">0%</div><div class="lab">idle CPU after</div></div>
+   <div class="stat"><div class="num" style="font-size:44px">~1.2 s</div><div class="lab">frontend ready</div></div>
+  </div>
+ </div>
+</div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>10</span></div></section><section class="slide "><p class="kicker clay">While building · environment</p><h2>Environment and services</h2><div class="body"><div class="cards"><div class="card"><div class="t">Folder casing</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Next loaded twice; &quot;workStore&quot; invariant error</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Git tracked Frontend/, disk said frontend/</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Renamed the folder on disk</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Casing bugs hide on Windows, break on Linux</div></div></div><div class="card"><div class="t">API credits ran out</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Evals stopped with 429 insufficient_quota</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Client retried quota errors at 10 s and 20 s</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">No retry on quota; classifier fails safe to level 2</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Plan for the provider being down</div></div></div><div class="card"><div class="t">Atlas index conflict</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Unique chapter index could not be created</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">An old non-unique index on the same keys</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Dropped the old index by hand before deploy</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Schema changes need a deploy step</div></div></div><div class="card"><div class="t">Sessions after a reset</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Old devices stayed signed in for 7 days</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Revocation first skipped to avoid a DB lookup</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">passwordChangedAt; older tokens rejected</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Security beats one query per request</div></div></div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>11</span></div></section><section class="slide "><p class="kicker clay">While building · git and tooling</p><h2>Git and tooling</h2><div class="body"><div class="cards"><div class="card"><div class="t">An empty file committed</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">models/User.js empty; then 254-line CRLF diff</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">cp1252 crash, no pipefail; CRLF rewrite</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">UTF-8, pipefail, byte-mode I/O, hash-object</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Verify the blob, not the command</div></div></div><div class="card"><div class="t">Deletions in the wrong commit</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Commit 1 showed 1,174 deleted lines</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Earlier git rm still staged</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Reset; recommitted with explicit staging</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Test every commit in a clean worktree</div></div></div><div class="card"><div class="t">node --test on a folder</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Test runner failed on Node 22.19</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Directories not accepted as arguments</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Glob: tests/unit/*.test.js</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Check the runtime, not the docs you remember</div></div></div><div class="card"><div class="t">WebCrypto types</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">TS2769 on the PBKDF2 salt</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">TS 5.7 needs an ArrayBuffer-backed array</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Typed as Uint8Array&lt;ArrayBuffer&gt;</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Read the compiler error literally</div></div></div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>12</span></div></section><section class="slide "><p class="kicker clay">While building · code</p><h2>Small catches, real consequences</h2><div class="body"><div class="cards"><div class="card"><div class="t">Hard-coded helpline</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">&quot;14416&quot; typed into the email template</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Bypassed the single helpline source</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Number passed in from helplines.js</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Safety numbers live in one place</div></div></div><div class="card"><div class="t">Fonts phoned home</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">Every page load contacted Google</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Google Fonts @import in CSS</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Self-hosted with next/font</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Privacy includes third parties</div></div></div><div class="card"><div class="t">Test false positive</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">&quot;hi&quot; matched inside &quot;things&quot;</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Substring check on short lines</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Compare only lines over 20 characters</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Make checks as narrow as the claim</div></div></div><div class="card"><div class="t">Lint: state set in effect</div>
+<div class="r"><div class="k s">Symptom</div><div class="v">react-hooks rule failed the build</div></div>
+<div class="r"><div class="k c">Cause</div><div class="v m">Reminder hook set state on mount</div></div>
+<div class="r"><div class="k f">Fix</div><div class="v">Lazy useState initialiser</div></div>
+<div class="r"><div class="k l">Lesson</div><div class="v m">Fix the pattern, not the warning</div></div></div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>13</span></div></section><section class="slide "><p class="kicker clay">While building · caught in review</p><h2>Smaller slips we caught</h2><div class="body">
+<div class="cols" style="gap:48px"><ul class="clean">
+ <li>git mv -k skipped an untracked file, exit 0</li>
+ <li>Shell escaping turned a sed edit into a no-op</li>
+ <li>An escaped newline broke prompt.js</li>
+ <li>Requiring the eval script ran the eval</li>
+ <li>A helper landed between a JSDoc and its function</li></ul>
+<ul class="clean">
+ <li>Scorecard script pointed at deleted prompt files</li>
+ <li>"Get help" button covered the Back button</li>
+ <li>A prompt example nearly matched an eval scenario</li>
+ <li>Two research docs both numbered from [40]</li>
+ <li>Forgot-password claimed success on send failure</li></ul></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>14</span></div></section><section class="slide "><p class="kicker ">Outcome</p><h2>Before and after</h2><div class="body"><div class="ba"><div class="h">Measure</div><div class="h">Before</div><div class="h"></div><div class="h">After</div><div class="m">System prompt</div><div class="b" style="font-size:20px">85,669 chars</div><div class="x">→</div><div class="a" style="font-size:20px">8,862 chars</div><div class="m">Crisis check</div><div class="b" style="font-size:20px">after reply, every 5th msg</div><div class="x">→</div><div class="a" style="font-size:20px">before every reply</div><div class="m">First profile</div><div class="b" style="font-size:20px">after 25 messages</div><div class="x">→</div><div class="a" style="font-size:20px">after 3 messages</div><div class="m">Messages lost from memory</div><div class="b" style="font-size:20px">msgs 1–15 by #45</div><div class="x">→</div><div class="a" style="font-size:20px">none</div><div class="m">Plaintext fallbacks</div><div class="b" style="font-size:20px">3</div><div class="x">→</div><div class="a" style="font-size:20px">0</div><div class="m">Private-mode content on server</div><div class="b" style="font-size:20px">all, in plaintext</div><div class="x">→</div><div class="a" style="font-size:20px">none</div><div class="m">Helpline lists</div><div class="b" style="font-size:20px">4, inconsistent</div><div class="x">→</div><div class="a" style="font-size:20px">1, verified</div><div class="m">Unit tests</div><div class="b" style="font-size:20px">0</div><div class="x">→</div><div class="a" style="font-size:20px">137</div><div class="m">Report references</div><div class="b" style="font-size:20px">15</div><div class="x">→</div><div class="a" style="font-size:20px">72</div></div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>15</span></div></section><section class="slide "><p class="kicker ">Lessons</p><h2>What we would tell the next team</h2><div class="body">
+<div class="tiles" style="grid-template-columns:repeat(3,1fr)">
+ <div class="tile"><div class="bar"></div><div class="t">Shorter prompts</div><div class="d">Fewer, positive rules. Examples teach tone, and get copied.</div></div>
+ <div class="tile clay"><div class="bar"></div><div class="t">Safety in code</div><div class="d">Rules decide the level; the model writes the words.</div></div>
+ <div class="tile blue"><div class="bar"></div><div class="t">Fail closed</div><div class="d">An error must never mean plaintext or "no risk".</div></div>
+ <div class="tile amber"><div class="bar"></div><div class="t">Say what is true</div><div class="d">Promise what you store, not what you cannot see.</div></div>
+ <div class="tile"><div class="bar"></div><div class="t">One source of truth</div><div class="d">Helplines, memory sizes, consent version.</div></div>
+ <div class="tile blue"><div class="bar"></div><div class="t">Verify every commit</div><div class="d">Clean worktree, imports resolve, tests pass.</div></div>
+</div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>16</span></div></section><section class="slide "><p class="kicker ">Still open</p><h2>Not done yet</h2><div class="body">
+<div class="cols">
+ <ul class="clean">
+  <li><span class="pill clay">blocked</span>Evals of the new prompt and crisis layer</li>
+  <li><span class="pill clay">needed</span>Clinician sign-off on crisis wording</li>
+  <li><span class="pill amber">before launch</span>Legal review</li></ul>
+ <ul class="clean">
+  <li><span class="pill">next</span>Safety-plan flow and caring contacts</li>
+  <li><span class="pill blue">infra</span>Key Vault and zero data retention</li>
+  <li><span class="pill amber">untested live</span>Sign-up email and live replies</li></ul>
+</div></div><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>17</span></div></section><section class="slide title-slide"><div class="orb" aria-hidden="true"></div>
+<p class="kicker">The branch, in numbers</p>
+<div class="stats" style="grid-template-columns:repeat(3,220px);gap:36px;margin-top:10px">
+ <div class="stat"><div class="num">23</div><div class="lab">commits on the branch</div></div>
+ <div class="stat"><div class="num">160</div><div class="lab">files changed</div></div>
+ <div class="stat"><div class="num">137</div><div class="lab">unit tests passing</div></div>
+</div>
+<div class="rule"></div>
+<p class="sub" style="font-size:24px">Thank you.</p><div class="foot"><span>DR. ARIA · PROBLEMS AND FIXES</span><span>18</span></div></section>
+</main></div>
+<div id="bar" class="chrome"></div>
+<div id="hint" class="chrome">← → to navigate</div>
+<div id="count" class="chrome">1 / 18</div>
+<script>
+(function(){
+  var deck=document.getElementById('deck'), slides=[].slice.call(document.querySelectorAll('.slide')),
+      bar=document.getElementById('bar'), count=document.getElementById('count'), i=0;
+  function fit(){var s=Math.min(innerWidth/1280,innerHeight/720)*0.97;deck.style.transform='scale('+s+')';}
+  function show(n,push){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,k){s.classList.toggle('active',k===i);s.setAttribute('aria-hidden',k===i?'false':'true');});
+    count.textContent=(i+1)+' / '+slides.length; bar.style.width=((i+1)/slides.length*100)+'%';
+    if(location.hash!=='#'+(i+1)) history.replaceState(null,'','#'+(i+1));
+  }
+  function fromHash(){var n=parseInt(location.hash.slice(1),10);return isNaN(n)?0:n-1;}
+  addEventListener('keydown',function(e){
+    if(['ArrowRight','PageDown',' ','Enter'].indexOf(e.key)>=0){e.preventDefault();show(i+1);}
+    else if(['ArrowLeft','PageUp','Backspace'].indexOf(e.key)>=0){e.preventDefault();show(i-1);}
+    else if(e.key==='Home'){show(0);} else if(e.key==='End'){show(slides.length-1);}
+  });
+  addEventListener('click',function(e){if(e.target.closest('a'))return;show(e.clientX>innerWidth/2?i+1:i-1);});
+  addEventListener('hashchange',function(){show(fromHash());});
+  addEventListener('resize',fit); fit(); show(fromHash());
+})();
+</script>
+</body>
+</html>

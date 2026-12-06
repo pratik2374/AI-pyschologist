@@ -1,0 +1,5 @@
+{
+  "watch": ["index.js", "ai", "config", "controllers", "middlewares", "models", "routes", "utils"],
+  "ext": "js,json",
+  "delay": 500
+}

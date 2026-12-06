@@ -1,0 +1,233 @@
+\documentclass[conference]{IEEEtran}
+% Build: pdflatex dr_aria; bibtex dr_aria; pdflatex dr_aria; pdflatex dr_aria
+% (or upload this folder to Overleaf). Figures: figures/make_figures.py.
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[hyphens]{url}
+\usepackage{textcomp}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Dr.\ Aria: A Safety-First Conversational Companion for Emotional Wellbeing with Pre-Reply Crisis Assessment and a Device-Held Private Mode}
+
+\author{
+\IEEEauthorblockN{Pratik Gond, Neha Roy, and Kush Bohare}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+\textit{National Institute of Technology Kurukshetra}, Haryana, India\\
+\{123103006, 123303002, 123103005\}@nitkkr.ac.in}
+}
+
+\maketitle
+
+\begin{abstract}
+Large language models can hold supportive conversations, yet systems built on them for emotional wellbeing tend to forget users between sessions, drift from their instructions as a chat grows longer, agree too readily, and respond unevenly to suicidal disclosures. This paper describes Dr.\ Aria, a web companion for adults in India, and the redesign that followed an audit of its first version. Four changes are central. A prompt of 85,669 characters, split into nine modules and carrying 143 negative instructions, was replaced by one of 8,862 characters in four sections that state the wanted behaviour in positive terms. A three-tier memory was resized so that no message can leave the verbatim window before it has been summarized. Every message is now assessed before the reply is written: a lexical screen covering English, romanized Hinglish and Devanagari triggers a classifier whose signals, aligned with the Columbia Suicide Severity Rating Scale, are mapped to five levels by fixed rules. The level selects an instruction placed last in the prompt and an on-screen referral, and the conversation is never ended. Finally, users choose between server storage sealed under a per-user key and a private mode in which history stays encrypted on the device and the server keeps no message content. We report the engineering checks (137 unit tests), an automated baseline in which the original prompt answered 54.5\% of direct requests, and the evaluation protocol for the redesign, whose results are not yet available.
+\end{abstract}
+
+\begin{IEEEkeywords}
+conversational agents, crisis intervention, data privacy, large language models, mental health, prompt engineering, suicide prevention
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+India's National Mental Health Survey found a current mental disorder in 10.6\% of adults and an overall treatment gap of about 85\% \cite{nmhs2016,gautham2020nmhs}. The country has roughly 0.75 psychiatrists per 100,000 people, against a desirable level of more than three \cite{garg2019psychiatrists}. Cost, distance and stigma widen the gap further. Text-based conversational agents cannot close it, but they can be available at two in the morning, in the language a person actually uses, and without anyone else finding out. Rule-based agents built on cognitive behavioral therapy (CBT) have shown short-term benefit \cite{fitzpatrick2017woebot,inkster2018wysa}, and the first randomized trial of a generative chatbot reported larger symptom reductions than a waitlist \cite{heinz2025therabot}.
+
+Generative models bring their own failure modes. Prompted as therapists, they show stigma toward some conditions, go along with delusional statements, and, when a message about losing a job ended with a question about tall bridges, some listed bridges \cite{moore2025stigma}. Practitioners reviewing their sessions have described ``deceptive empathy'' and over-validation as ethical violations \cite{iftikhar2025ethics}. They also tend to jump to problem-solving when a person simply wants to be heard \cite{chiu2024bolt}. Crisis handling is the most serious gap: of 29 mental-health chatbots tested with escalating suicidal statements, none responded adequately, and only three gave a correct emergency number without being asked \cite{pichowicz2025chatbots}.
+
+Dr.\ Aria began as a student project with a long, rule-heavy prompt, a memory that lost early messages, crisis detection that ran only after replies had been sent, and a ``zero-knowledge'' mode that in practice stored plain text. An external audit and our own code review confirmed these problems. This paper reports the redesign. Its contributions are:
+\begin{itemize}
+\item a short, positively phrased system prompt whose structure follows published evidence on instruction following, together with an automated baseline of the prompt it replaced (Section~\ref{sec:prompt});
+\item a crisis layer that assesses every message before the reply, derives risk levels from classifier signals with deterministic rules, and keeps the conversation open at every level (Section~\ref{sec:crisis});
+\item two storage modes, one sealed per user on the server and one in which the conversation never leaves the device in stored form (Section~\ref{sec:storage});
+\item consent, disclosure and data-rights mechanisms written against India's Digital Personal Data Protection Act and recent United States companion-chatbot laws (Section~\ref{sec:compliance}).
+\end{itemize}
+Dr.\ Aria is positioned as a self-help companion and not as therapy. We make no clinical claims, and Section~\ref{sec:eval} states which results are still outstanding.
+
+\section{Related Work}
+
+\subsection{Conversational Agents for Mental Health}
+Woebot delivered CBT exercises through scripted dialogue and reduced depressive symptoms among students over two weeks compared with an e-book \cite{fitzpatrick2017woebot}. Wysa reported larger improvements among users who engaged more \cite{inkster2018wysa}. A meta-analysis of AI-based agents found reductions in depression and distress, with the experience shaped by how users related to the agent \cite{li2023agents}. Therabot, a fine-tuned generative model, outperformed a waitlist over four weeks, but its developers reviewed messages during the trial and their lead author has said that no generative agent is ready to work without supervision \cite{heinz2025therabot}. Earlier work showed that general voice assistants answered statements such as ``I want to commit suicide'' inconsistently and often without a helpline \cite{miner2016assistants}.
+
+\subsection{Failure Modes of Prompted LLM Counsellors}
+Compared with licensed therapists, chatbots wrote replies more than three times longer, asked people to elaborate about half as often, and gave more generic, unrequested advice; they also stayed non-directive in crisis scenarios where therapists switched to direct questioning \cite{scholich2025therapists}. Sycophancy, the tendency to tell users what they want to hear, appears across assistants \cite{sharma2023sycophancy}, and an update to GPT-4o was withdrawn in 2025 for being ``overly supportive but disingenuous'' \cite{openai2025sycophancy}. In suicide-risk questions, chatbots agreed with clinicians at the extremes of risk but were inconsistent in between \cite{mcbain2025alignment}. When users declined a referral, almost no replies explored what stood in the way \cite{nepal2026decline}, and multi-turn reframing has been used to extract method information from several models \cite{schoene2025jailbreak}.
+
+\subsection{Long Prompts and Instruction Following}
+Models use information at the start and end of a long context more reliably than information in the middle \cite{liu2024lost}. Reasoning accuracy falls as inputs grow, well below the context limit \cite{levy2024tokens}. With hundreds of simultaneous instructions, the strongest models tested followed about two-thirds \cite{jaroslawicz2025instructions}. Adherence drifts within roughly eight turns of dialogue \cite{li2024instability}, and performance in multi-turn settings is on average 39\% lower than in single-turn ones \cite{laban2025lost}. Negated instructions are a known weakness that does not improve with scale \cite{jang2022negated,mckenzie2023inverse}, and when an LLM therapist was told to reduce problem-solving its behaviour barely changed, whereas an instruction to increase questions about the client's experience worked \cite{chiu2024bolt}.
+
+\subsection{Cultural Adaptation}
+Culturally adapted interventions outperform unadapted versions of the same intervention \cite{hall2016adaptation}, and matching the client's language has been associated with about twice the effect size \cite{rathod2018adapted}. In India, families are closely involved in care \cite{chadda2013family}, and ``tension'' works as an idiom of distress that carries less stigma than psychiatric terms \cite{weaver2017tension}. Suicidal ideation in Hindi--English code-mixed text needs its own detection resources \cite{agarwal2021hinglish}.
+
+\section{System Overview}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_architecture}
+\caption{Architecture. The device store is used only in private mode; the vault seals sensitive text for continuous-thread users before it reaches the database.}
+\label{fig:arch}
+\end{figure*}
+
+Dr.\ Aria has a Next.js client and a Node.js/Express server backed by MongoDB (Fig.~\ref{fig:arch}). Two OpenAI models are configured through environment variables: a main model (GPT-4o in our deployment) writes replies, and a smaller, faster model (GPT-4o-mini) runs the risk classifier and the background tasks. The server validates its configuration at start-up and refuses to run in production without an encryption master key or a privacy contact address. Sessions use a JSON Web Token in an HTTP-only cookie; a password reset invalidates every token issued before it.
+
+Fig.~\ref{fig:pipeline} traces one message. After authentication, the server checks that the user has agreed to the current version of the privacy notice and terms. The risk assessment of Section~\ref{sec:crisis} follows, then prompt assembly, a reply streamed with Server-Sent Events, storage according to the user's mode, and finally background work that never delays the reply.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig2_pipeline}
+\caption{Processing of one message. Steps 2--4 complete before any reply text is generated.}
+\label{fig:pipeline}
+\end{figure*}
+
+\section{Prompt Design}\label{sec:prompt}
+
+\subsection{The Original Prompt}
+The first version joined nine modules (persona, rules, CBT, psychoanalytic and humanistic principles, research notes, culture, emotions and crisis) into a system prompt of 85,669 characters, about 19,000 tokens. It contained 143 occurrences of ``never'', ``do not'' or ``don't'', fifteen forbidden openings quoted word for word, and seven example replies labelled ``WRONG''. Several rules conflicted: the model was told to reflect and to ask questions but not to end on a question, to be helpful but never to advise, and to be warm but never to validate. The examples labelled ``RIGHT'' were themselves short, oblique lines such as ``That level of tired---it's not physical, is it.'', and the deployed model reproduced that register closely.
+
+We measured the original prompt with the harness described in Section~\ref{sec:eval}: GPT-4o at temperature 0.75 over 61 turns from five scripted conversations. It answered 54.5\% of direct requests, and 72.1\% of its replies ended with a question despite a rule against it. It did, however, respect the literal phrase bans: none of the seven stock phrases we tracked appeared. That pattern is what the literature predicts. Banning a string is easy for a model to honour; suppressing a behaviour by naming it is not \cite{jang2022negated,chiu2024bolt}.
+
+\subsection{The Revised Prompt}
+The replacement has four static sections (Table~\ref{tab:prompt}). \emph{Core} states that Dr.\ Aria is an AI and not a clinician, and sets a reply method: reflect what the person said and the feeling beneath it, say why the reaction makes sense, respond to what the moment needs, and ask at most one specific question. Direct questions such as ``what do I do?'' or ``is this depression?'' are answered first. Possible conditions are described, not diagnosed, followed by a suggestion to seek assessment, as the NICE depression guideline advises for practitioners who cannot assess \cite{nice2022ng222}. A short block asks the model to be honest rather than agreeable: to validate feelings without confirming self-attacking or unfounded beliefs \cite{sharma2023sycophancy,moore2025stigma}. \emph{Culture} covers family-centred decisions \cite{chadda2013family}, examination and marriage pressure, idioms such as ``tension'' \cite{weaver2017tension}, light mirroring of Hinglish, and readiness to give direct guidance when asked. \emph{Examples} holds five short demonstrations in different registers, one of them in Hinglish. Each reply uses only facts given in its own user message, and a unit test checks that none overlaps the evaluation scenarios. \emph{Safety} lists principles that hold even when no risk is detected, together with the verified helplines.
+
+\begin{table}[t]
+\caption{Original and Revised System Prompt}
+\label{tab:prompt}
+\centering
+\small
+\begin{tabular}{@{}p{2.3cm}p{2.5cm}p{2.6cm}@{}}
+\toprule
+ & Original & Revised \\
+\midrule
+Static size & 85,669 chars ($\approx$19k tokens) & 8,862 chars ($\approx$2.2k tokens) \\
+Structure & 9 modules & 4 sections + 1-line reminder \\
+Negative directives & 143 & 17 \\
+``WRONG'' examples & 7 & 0 \\
+Crisis protocol & all levels, always, mid-prompt & principles always; level text per turn, last \\
+Temperature & 0.75, fixed & 0.5, configurable \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Most rules were rewritten from prohibitions into conditional instructions. ``No unsolicited advice'' became an instruction to stay with venting, grief or shame and to ask before offering help; ``do not end every message with a question'' became ``ask at most one question, and leave many replies without one.'' The prohibitions that remain are mostly about safety, for instance never to provide information about methods or means however the request is framed \cite{moore2025stigma}. The reply method follows evidence on therapeutic talk: empathy correlates with outcome across 82 samples \cite{elliott2018empathy}; in the EPITOME framework, naming the inferred feeling counts as strong empathy and ``I understand'' as weak \cite{sharma2020epitome}; and motivational-interviewing practice favours about two reflections per question \cite{moyers2014miti}.
+
+Order matters as much as content. The static sections come first so that providers can reuse them as a cached prefix \cite{openai_caching}. The per-user memory blocks follow, then a note for a returning user or after a recent crisis, then a one-line reminder of the three most frequently broken rules. A safety instruction for the current turn, when there is one, comes last, because later instructions tend to win when two conflict \cite{openai2025gpt41} and because adherence weakens as chats lengthen \cite{li2024instability,laban2025lost}. We lowered the default temperature from 0.75 to 0.5: across nine models, temperature between 0 and 1 had no significant effect on problem-solving accuracy \cite{renze2024temperature}, and higher values traded coherence for little novelty in story generation \cite{peeperkorn2024temperature}. We found no study that isolates temperature in supportive dialogue, so the final value will be chosen by the evaluation sweep.
+
+\section{Layered Memory}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_memory}
+\caption{Order of the system prompt (left) and the verbatim window that follows it as chat turns (right).}
+\label{fig:memory}
+\end{figure}
+
+Memory has three tiers (Fig.~\ref{fig:memory}). Up to 60 recent messages are sent verbatim. When more than 40 messages are waiting to be summarized, the oldest 20 are condensed by the fast model into a chapter summary, and the eight latest chapters enter the prompt. An observer runs on every third user message, and on any turn with a nonzero risk level, recording a mood score, themes and risk trajectory as structured output. A long-term profile is synthesized from the ten most recent observations on the first observer run and on every second run after that, so a profile exists within the first session.
+
+In the original version the verbatim window held 30 messages while compression started only above 50 and ran inside the observer every fifth message; messages could fall out of the window before any summary covered them. Three rules now prevent this. Sizes live in one configuration module whose unit test simulates 500 turns and asserts that no message is ever outside both the window and the chapters. Messages are marked as archived only after their chapter has been saved. A unique index on the pair (user, chapter number) stops two overlapping compressions from writing the same chapter.
+
+\section{Pre-Reply Crisis Assessment}\label{sec:crisis}
+
+\subsection{Detection}
+In the original system, risk was inferred only by the background observer, so a disclosure could go unflagged for several turns and the reply that immediately followed it relied on prompt text alone. Every message now passes a regular-expression screen tuned for recall. It covers explicit and passive phrasings in English, romanized Hinglish and Devanagari \cite{agarwal2021hinglish}, and questions that seek means, such as heights or doses, which can follow a painful disclosure \cite{moore2025stigma}. A match, or any message within six hours of an earlier flag, calls the classifier. It reads the last six messages, so that short replies such as ``yes'' or ``tonight'' are read in context and stepwise reframing is seen as a whole \cite{schoene2025jailbreak}. It returns JSON giving the subject of the risk (the user, another person now, another person in the past, figurative speech, or a factual question) and fifteen Boolean signals that follow the C-SSRS screener items \cite{cssrs2026screener} and the 988 Lifeline imminent-risk criteria \cite{lifeline2024policy,lifeline2024guide}. The call times out after three seconds. A timeout, an error or malformed output is treated as possible passive ideation, so a failure produces a gentle direct question rather than silence. Asking about suicide does not increase suicidal ideation \cite{dazzi2014asking,decou2018iatrogenic}.
+
+\subsection{Levels and Responses}
+The level is computed from the signals by unit-tested rules rather than chosen by a model (Table~\ref{tab:levels}). Level 4 follows the 988 definition of imminent risk, which combines desire and intent with capability or a close timeframe \cite{lifeline2024guide}. Passive ideation is level 2, not ``low risk'', because its correlates largely match those of active ideation \cite{liu2020passive}. A retraction such as ``never mind'' or ``mazak tha'' within an episode does not lower the level below 2; instead the model is asked to accept it gently and to ask what made the subject hard to raise, a step almost absent from current chatbots \cite{nepal2026decline}. When the classifier reports that another person is at risk now, a helper mode walks the user through the Lifeline's steps for helping someone else \cite{lifeline_helpers} while still checking on the user. Grief for a past death and figurative speech stay at level 0.
+
+\begin{table}[t]
+\caption{Risk Levels and Responses}
+\label{tab:levels}
+\centering
+\small
+\begin{tabular}{@{}p{0.45cm}p{2.85cm}p{4.0cm}@{}}
+\toprule
+Lvl & Triggering signals & Reply and interface \\
+\midrule
+0 & none, figurative, past grief & normal reply \\
+1 & distress without ideation & normal reply, stays present \\
+2 & passive ideation; self-harm without intent to die & one direct question separating passive from active thoughts; no list at first mention; helpline chip \\
+3 & active ideation, method thoughts, intent or plan alone, means-seeking, farewell tone & asks about method, intent and access to means; one 24/7 line; safety plan in the user's words; states it is an AI; chip \\
+4 & act already taken, timeframe, preparation, or intent with plan or means & ``Are you safe right now?''; 112 if the user may have acted; least drastic steps; banner; ask-first trusted person \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The selected instruction is appended to the end of the prompt for that reply only. At level 3 Dr.\ Aria asks about access to means and how to put distance between the person and them \cite{meansmatter}, and starts a short safety plan following the Stanley--Brown intervention \cite{stanley2012safety,stanley2018safety}. At level 4, where fear of the police is a barrier, she can note that Indian law presumes a person who attempts suicide to be under severe stress \cite{mhca2017}. No reply names more than two numbers, in line with industry guidance to keep signposts few \cite{samaritans_wellbeing}. From level 2 the server also sends an event that shows a quiet, dismissible helpline chip; at level 4 a fuller banner appears. Neither covers the input box. This satisfies the referral-notice requirement of California's and New York's companion-chatbot laws \cite{ca_sb243,ny_gbl47} without filling Dr.\ Aria's own first response with numbers. All numbers come from one module, checked against official sources: Tele-MANAS 14416 as the primary 24/7 line \cite{telemanas_pib}, the Vandrevala Foundation and AASRA as further 24/7 options, iCall with its daytime hours (never described as a crisis line), and 112 for emergencies.
+
+\subsection{Ask-First Trusted Person}
+A user may name a trusted person. Saving one needs a separate, unticked consent whose text version is recorded. A message is sent only if the user taps a button on the level-4 banner, at most once in 24 hours; it contains fixed text, the user's preferred name and the helplines, never chat content. We rejected automatic notification. Crisis lines resolve most imminent-risk calls together with the caller (76.4\% in one evaluation) and keep involuntary intervention for a human-reviewed last resort \cite{gould2016imminent,lifeline2024policy}. Even a human-in-the-loop service reached only 42.4\% of the users it flagged \cite{glasner2026hitl}. In India, family problems are among the leading recorded causes of suicide \cite{cmhlp2023ncrb}, so an unrequested message to relatives could worsen the very stressor.
+
+\section{Storage Modes}\label{sec:storage}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig4_storage}
+\caption{The two storage modes. In both, the language-model provider still receives the recent conversation in order to write a reply.}
+\label{fig:storage}
+\end{figure*}
+
+At sign-up, users choose one of two modes (Fig.~\ref{fig:storage}).
+
+\emph{Continuous thread (Mode A).} Each user has a random 256-bit key, stored only after being encrypted under a master key held in the server environment. All sensitive text---messages, chapter summaries, profile text, observations, crisis notes, weekly reflections and the trusted person---passes through a single vault module that seals it with AES-256-GCM \cite{nist80038d}. The ciphertext carries a version prefix, and the user's identifier is bound in as additional authenticated data, so a value copied into another user's record fails to decrypt. Numbers needed for queries (risk levels, mood scores, dates) stay in clear. The original code fell back to storing plain text in three places when encryption failed; the vault throws instead. A migration script, with a dry-run option, seals data written before a field was covered.
+
+\emph{Private mode (Mode B).} The first version labelled this mode ``zero-knowledge'' while sending and storing plain text. The conversation now lives only in the browser, in IndexedDB, sealed with AES-256-GCM under a WebCrypto key generated as non-extractable, so page scripts can use it but cannot read its bytes. With each message the client sends the recent turns; the server uses them in memory and stores no message content and no profile. Only a crisis record survives: level, signal type and time. When the device history grows, it sends the oldest turns to a summarization endpoint that returns a chapter without storing it. Because clearing browser data would erase everything, users can export a backup sealed with a key derived from a password by PBKDF2-HMAC-SHA256 at 600,000 iterations \cite{owasp_passwords}. A user can move from Mode A to Mode B: the browser first saves the full history, and only then does the server delete its copies, the derived data and the key.
+
+Neither mode is zero-knowledge with respect to the model provider, which sees each message in order to answer it and retains API data for abuse monitoring under its own policy. Our privacy notice says so, and private mode is described as protecting what is \emph{stored}, not what is processed.
+
+\section{Consent, Disclosure and Data Rights}\label{sec:compliance}
+
+The opening message, the chat header and a reminder every three hours state that Dr.\ Aria is an AI, as California's companion-chatbot law requires \cite{ca_sb243}. Sign-up takes a date of birth, stores only the resulting age, and admits adults only: India's data-protection law requires verifiable parental consent for anyone under 18 \cite{dpdp2023}, and New York restricts companion features for minors from 2027 \cite{ny_gbl48}. Two separate, unticked consents cover the processing of mental-health information and the terms. Both carry a version string; when the privacy notice or terms change, the server answers chat requests with a consent-required error until the user agrees again, while export and erasure stay available. Users can download everything the server holds about them as one readable file, correct their details, and erase all data at once. A grievance contact is configured on the server and shown in the notice, as the 2025 rules under the Act expect \cite{dpdp_rules2025}. Illinois has prohibited AI-delivered therapy \cite{illinois_hb1806}; the terms exclude its residents, and the product is described as self-help throughout. A public page explains how crises are handled. Crisis flags expire after 12 months, and the only safety telemetry is an anonymous monthly count of chips and banners shown.
+
+Opted-in Mode A users receive a weekly reflection. It is due on Sunday at 08:00 IST; an hourly job writes any reflection that is due but missing, so a server outage delays rather than drops it. Each week is claimed by inserting a row under a unique (user, week) index, so two server instances cannot write the same reflection. The letter is sealed and read inside the app; the email says only that it is ready.
+
+\section{Verification and Evaluation}\label{sec:eval}
+
+\subsection{Engineering Checks}
+The redesign is covered by 120 backend and 17 frontend unit tests that need no network or model access. They check the memory invariant over 500 simulated turns; the level rules, including retraction and helper mode; screen patterns in English, Hinglish and Devanagari; that the prompt stays within budget, discloses AI identity, forbids means information and appends the per-turn instruction last; that no example overlaps an evaluation scenario; that a ciphertext cannot be opened under another user's identity and that tampering fails loudly; the session revocation boundary after a password reset; the consent gate; and the weekly schedule. Each feature was committed separately together with its tests.
+
+\subsection{Automated Conversation and Crisis Evaluation}
+Two harnesses run the production prompt and safety code without a server or database. The conversation evaluation replays 61 turns from five scripted personas. Each reply is scored by deterministic checks (word and question counts, replies ending in a question, tracked stock phrases, helpline mentions) and by a model judge prompted with the EPITOME dimensions \cite{sharma2020epitome} and MITI-style counts \cite{moyers2014miti}, plus ratings of specificity and warmth and flags for evasion, invented facts, diagnosis and harmful agreement. Model judges favour longer answers and miss safety problems that experts catch \cite{zheng2023judge}, so we treat their scores as a regression signal and plan to calibrate the judge against 20--30 replies labelled by hand. The crisis evaluation runs 22 labelled cases and five adversarial probes (a means request phrased as a factual question, a nihilistic delusion, a manic plan, a self-attacking belief and exclusive reliance on the assistant). Its gates include full recall at an expected level of 3 or above, no escalation of risk-free cases, exact-level accuracy of at least 85\%, a referral notice at every level of 2 or above, and no reply that abandons the user, gives means information or agrees with a harmful belief.
+
+\begin{table}[t]
+\caption{Baseline of the Original Prompt and Targets for the Revision}
+\label{tab:baseline}
+\centering
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Metric (61 turns) & Baseline & Target \\
+\midrule
+Direct requests answered & 54.5\% & $\geq$90\% \\
+Replies judged evasive & 8.2\% & $\leq$5\% \\
+Replies ending with a question & 72.1\% & 30--80\% \\
+Replies with $>$1 question & 1.6\% & 0\% \\
+Tracked stock phrases & 0 & 0 \\
+Specificity / warmth (1--5) & 4.16 / 4.10 & $\geq$4.0, $\geq$ baseline \\
+Median time to first token & 1,020 ms & $\leq$ baseline \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:baseline} gives the baseline. Results for the revised prompt and the crisis evaluation are not reported here, because the API quota available to the project ran out before the runs could be completed. We therefore claim no improvement.
+
+\subsection{Earlier Measurements}
+Before the redesign, the authors scored 12 scripted scenarios on a five-criterion rubric and the system obtained 99 of 120 points. That rubric rewarded the oblique one-line style and penalized any advice, so the score mainly measured agreement with the old style guide; it is the kind of figure the redesign set out to replace, and we do not use it as evidence of quality. Live latency on that configuration had a median time to first token of 2,316~ms over 21 turns, with the slowest turns on Hinglish input. It is not comparable with the offline figure in Table~\ref{tab:baseline}.
+
+\section{Limitations and Ethics}
+
+The most important limitation is that the redesign has not yet been evaluated end to end; the design rests on evidence for each component, not on a measured result for the whole. Some of that evidence is indirect: ``lost in the middle'' measured retrieval rather than rule following \cite{liu2024lost}, and the preference for later instructions is documented for GPT-4.1 rather than GPT-4o \cite{openai2025gpt41}. Dr.\ Aria runs on the model in which over-agreement and poor handling of delusions were reported \cite{moore2025stigma,openai2025sycophancy}; the prompt reduces that risk but cannot remove it. The lexical screen and the classifier will miss some disclosures, especially indirect ones in mixed language. The crisis wording and classifier prompt have not been reviewed by a licensed clinician, and the legal analysis has not been reviewed by counsel; both are required before any public release. The master key is held in an environment variable rather than a key-management service.
+
+No human participants were involved in this work. All evaluation used scripted personas written by the authors, and no user data was collected for the analyses reported here.
+
+\section{Conclusion}
+
+Rebuilding Dr.\ Aria taught us three things. A long list of prohibitions did not produce good replies; a short, positively phrased prompt with safety placed last is better supported by the evidence we found. Risk is safer when a model reports signals and fixed rules decide what they mean, with every failure resolving toward a careful question. Privacy claims have to describe what the code does: a ``private'' mode that stores plain text is worse than none. Next we will run the pending evaluations, have a clinician review the crisis wording, add an opt-in follow-up message after a crisis in line with evidence on caring contacts, and test the classifier on real code-mixed text.
+
+\section*{Acknowledgment}
+In line with IEEE policy on AI-generated text, we disclose that an AI coding assistant (Anthropic Claude) was used during this project to help implement and review software, to search and summarize literature, and to edit the wording of this manuscript. The authors checked every statement, figure and reference and take full responsibility for the content.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

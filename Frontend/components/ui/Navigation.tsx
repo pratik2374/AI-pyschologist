@@ -1,27 +1,16 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { User, Feather, BarChart2, Settings } from "lucide-react";
+import { Feather, BarChart2, Settings } from "lucide-react";
 
 export default function Navigation() {
   const pathname = usePathname();
   const router = useRouter();
 
-  // Do not show navigation on login/signup pages or verification
-  if (['/login', '/signup', '/verify-otp', '/', '/chat'].includes(pathname)) {
-    return null;
-  }
+  // Only the signed-in reflection and profile pages carry the tab bar; the chat room and
+  // every public page (sign-up, login, reset, terms, privacy, safety) stay uncluttered.
+  if (!['/dashboard', '/profile'].includes(pathname)) return null;
 
-  const navItems = [
-    { id: '/login', icon: User, label: 'Entry' }, // In a real app 'Entry' might not be visible when logged in, or maps to profile
-    { id: '/chat', icon: Feather, label: 'Room' },
-    { id: '/dashboard', icon: BarChart2, label: 'Reflect' },
-    { id: '/profile', icon: Settings, label: 'You' },
-  ];
-
-  // Map Entry to Home or Auth depending on actual UX flow.
-  // Replacing 'Entry' mapped to onboarding in the prototype. We will hide 'Entry' from logged-in nav,
-  // or point it to a home portal. For now we will only list the protected routes.
   const loggedInNavItems = [
     { id: '/chat', icon: Feather, label: 'Room' },
     { id: '/dashboard', icon: BarChart2, label: 'Reflect' },

@@ -6,7 +6,7 @@
 //   - ChapterSummaries (compressed older history)
 //   - Recent unarchived Messages (verbatim working window)
 //   - Latest WeeklyReport contextSummary
-//   - Latest unresolved CrisisFlag (for post-crisis instruction)
+//   - Recent crisis risk (ai/safety/flags) — profile risk and post-crisis check-in
 //
 // Calculates gap duration, assembles system prompt, formats message history for Groq.
 //
@@ -17,33 +17,38 @@ const LongitudinalProfile = require('../models/LongitudinalProfile');
 const ChapterSummary      = require('../models/ChapterSummary');
 const Message             = require('../models/Message');
 const WeeklyReport        = require('../models/WeeklyReport');
-const CrisisFlag          = require('../models/CrisisFlag');
 
 const { buildSystemPrompt }                                   = require('./prompt');
 const { gapContextInstruction, postCrisisContextInstruction } = require('./openers');
-const { decryptUserKey, decrypt, isMasterKeyConfigured }      = require('../utils/encryption');
+const { vaultFor, openProfile }                               = require('../utils/vault');
+const { WORKING_MEMORY_LIMIT, CHAPTER_LIMIT }                 = require('./memoryConfig');
+const { recentRisk }                                          = require('./safety/flags');
+const { profileRiskLevel, shouldInjectPostCrisis }            = require('./safety/policy');
 
-// How many recent verbatim messages to load into the working context window
-const WORKING_MEMORY_LIMIT = 30;
 
-// How many recent chapter summaries to inject (compressed older history)
-const CHAPTER_LIMIT = 5;
+// Mode B long-term memory lives on the device; only the most recent summaries, each
+// capped, are accepted for this one reply.
+const fromDevice = (summaries) => (Array.isArray(summaries) ? summaries : [])
+    .filter(summary => typeof summary === 'string' && summary.trim())
+    .slice(-CHAPTER_LIMIT)
+    .map((summary, i) => ({ chapterNumber: i + 1, summary: summary.slice(0, 2000) }));
 
 
 /**
- * Builds the full context for a single Groq request.
- * All DB fetches run in parallel for minimal latency.
+ * Builds the full context for a single reply. All DB fetches run in parallel.
  *
  * @param {string|ObjectId} userId
+ * @param {{ deviceChapters?: string[] }} [options] — Mode B: chapter summaries kept on the user's device
  * @returns {Object} {
  *   systemPrompt   — complete assembled system prompt
- *   messages       — recent messages in Groq format (does NOT include current msg)
+ *   messages       — recent stored messages (Mode A; does NOT include the current one)
  *   user           — User document (lean)
+ *   vault          — Mode A: seals/opens this user's content; null for Mode B
  *   gapMs          — milliseconds since last message, null if first ever
  *   isFirstSession — true if user.firstSession === true (no messages yet)
  * }
  */
-const buildContext = async (userId) => {
+const buildContext = async (userId, { deviceChapters = [] } = {}) => {
 
     // ── Parallel DB fetches ──────────────────────────────────────────────────────
     const [
@@ -52,7 +57,7 @@ const buildContext = async (userId) => {
         chapters,
         recentMessages,
         latestReport,
-        latestCrisis
+        risk
     ] = await Promise.all([
 
         // 1. User — for state flags and gap calculation
@@ -61,7 +66,7 @@ const buildContext = async (userId) => {
         // 2. Longitudinal profile — Dr. Aria's deep memory of this person
         LongitudinalProfile.findOne({ userId }).lean(),
 
-        // 3. Chapter summaries — compressed older history, most recent 5
+        // 3. Chapter summaries — compressed older history, most recent CHAPTER_LIMIT
         ChapterSummary
             .find({ userId })
             .sort({ chapterNumber: -1 })
@@ -77,34 +82,28 @@ const buildContext = async (userId) => {
             .lean()
             .then(msgs => msgs.reverse()),  // restore chronological order
 
-        // 5. Latest weekly report — contextSummary only (plaintext, safe to inject)
+        // 5. Latest weekly reflection — its sealed context summary only
         WeeklyReport
-            .findOne({ userId })
+            .findOne({ userId, status: 'ready' })
             .sort({ weekOf: -1 })
+            .select('contextSummary')
             .lean(),
 
-        // 6. Most recent unresolved high-priority crisis flag (Level 2+)
-        CrisisFlag
-            .findOne({ userId, level: { $gte: 2 }, resolved: false })
-            .sort({ createdAt: -1 })
-            .lean()
+        // 6. Recent crisis risk (flags within the risk window), or null
+        recentRisk(userId)
     ]);
 
-    // ── Resolve encryption key ───────────────────────────────────────────────────
-    // For Mode A users with a configured master key: decrypt the per-user key.
-    // For Mode B users or dev environments without ENCRYPTION_MASTER_KEY: null (plaintext).
-    let userKeyBuffer = null;
-    if (
-        user?.encryptionMode === 'A' &&
-        user?.encryptionKeyEncrypted &&
-        isMasterKeyConfigured()
-    ) {
-        try {
-            userKeyBuffer = decryptUserKey(user.encryptionKeyEncrypted);
-        } catch (err) {
-            console.error('[ContextBuilder] Failed to decrypt user key:', err.message);
-        }
+    // Compression keeps the unarchived count well under this cap; reaching it means
+    // compression is failing and the oldest unsummarized messages are being dropped.
+    if (user?.encryptionMode === 'A' && recentMessages.length === WORKING_MEMORY_LIMIT) {
+        console.warn(`[ContextBuilder] Working memory at cap (${WORKING_MEMORY_LIMIT}) for user ${userId} — check chapter compression`);
     }
+
+    // ── Encryption ───────────────────────────────────────────────────────────────
+    // Mode A content is sealed with the user's own key (utils/vault.js); a value that
+    // fails to open throws rather than leaking ciphertext into the prompt. Mode B
+    // context comes from the client, so nothing of theirs is read here.
+    const vault = user?.encryptionMode === 'A' ? vaultFor(user) : null;
 
     // ── Gap calculation ──────────────────────────────────────────────────────────
     const now   = Date.now();
@@ -115,66 +114,45 @@ const buildContext = async (userId) => {
     // ── Situational instructions ─────────────────────────────────────────────────
     const gapInstruction = gapMs !== null ? gapContextInstruction(gapMs) : null;
 
-    const crisisInstruction = latestCrisis
-        ? postCrisisContextInstruction(
-              latestCrisis.level,
-              latestCrisis.createdAt
-                  ? Math.floor((now - new Date(latestCrisis.createdAt).getTime()) / 86400000)
-                  : 0
-          )
+    // Only at the start of a new session — within a session the per-turn safety
+    // assessment (ai/safety/assess.js) carries the crisis context.
+    const crisisInstruction = shouldInjectPostCrisis(gapMs, Boolean(risk))
+        ? postCrisisContextInstruction(risk.maxLevel, Math.floor((now - new Date(risk.latestAt).getTime()) / 86400000))
         : null;
 
-    // ── Decrypt chapter summaries ────────────────────────────────────────────────
-    // Chapter summaries are stored encrypted for Mode A users.
-    // We decrypt them here before injecting into the system prompt.
-    const decryptedChapters = chapters.map(ch => {
-        if (userKeyBuffer && ch.summary) {
-            try {
-                return { ...ch, summary: decrypt(ch.summary, userKeyBuffer) };
-            } catch {
-                return ch;  // leave encrypted text in place — better than breaking context
-            }
-        }
-        return ch;
-    });
+    // Profile risk is derived from recent flags so it never goes stale.
+    const openedProfile = vault && profile ? openProfile(vault, profile) : profile;
+    const profileWithRisk = openedProfile && {
+        ...openedProfile,
+        currentRiskLevel: profileRiskLevel(risk ? [risk.maxLevel] : [])
+    };
+
+    const openedChapters = vault
+        ? chapters.map(ch => ({ ...ch, summary: vault.open(ch.summary) }))
+        : chapters;
 
     // ── System prompt assembly ───────────────────────────────────────────────────
     const systemPrompt = buildSystemPrompt({
-        profile,
-        chapterSummaries:  decryptedChapters,
-        weeklyReport:      latestReport?.contextSummary || null,
+        profile:           profileWithRisk,
+        chapterSummaries:  user?.encryptionMode === 'B' ? fromDevice(deviceChapters) : openedChapters,
+        weeklyReport:      vault && latestReport ? vault.open(latestReport.contextSummary) : null,
         gapInstruction,
         crisisInstruction
     });
 
-    // ── Message history (Groq format) ────────────────────────────────────────────
-    // Map 'aria' → 'assistant' for Groq API. 'user' stays 'user'.
-    // Decrypt content for Mode A users — Mode B content is opaque to server.
-    // This does NOT include the current message — controller appends it.
-    const messages = recentMessages.map(msg => {
-        let content = msg.content;
-
-        if (userKeyBuffer) {
-            try {
-                content = decrypt(msg.content, userKeyBuffer);
-            } catch {
-                // If decryption fails (e.g. old plaintext message before encryption was enabled),
-                // fall back to raw content so conversation is not broken.
-                content = msg.content;
-            }
-        }
-
-        return {
-            role:    msg.role === 'aria' ? 'assistant' : 'user',
-            content
-        };
-    });
+    // ── Message history ──────────────────────────────────────────────────────────
+    // 'aria' → 'assistant' for the API. Does NOT include the current message — the
+    // controller appends it.
+    const messages = recentMessages.map(msg => ({
+        role:    msg.role === 'aria' ? 'assistant' : 'user',
+        content: vault ? vault.open(msg.content) : msg.content
+    }));
 
     return {
         systemPrompt,
         messages,
         user,
-        userKeyBuffer,   // returned so controller can encrypt new messages with same key
+        vault,   // Mode A: seals the new messages with the same key; null for Mode B
         gapMs,
         isFirstSession: user?.firstSession === true
     };

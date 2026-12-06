@@ -1,8 +1,8 @@
 const mongoose = require("mongoose");
 
-// Logged silently by the observer when it detects a crisis signal in the conversation.
-// NOT visible to the user — purely internal clinical tracking.
-// Dr. Aria is NOT cut off. This record informs her longitudinal awareness.
+// Logged by the per-turn risk assessment (or the observer's catch-up pass) — see ai/safety.
+// NOT visible to the user. Dr. Aria is never cut off; flags drive the active-episode
+// logic, profile risk and the post-crisis check-in.
 
 const crisisFlagSchema = new mongoose.Schema(
     {
@@ -13,11 +13,11 @@ const crisisFlagSchema = new mongoose.Schema(
             required: true
         },
 
-        // The specific message that triggered this flag
+        // The message that triggered this flag; null in Mode B, where no message is stored
         messageId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Message",
-            required: true
+            default: null
         },
 
         // ─── Risk level ────────────────────────────────────────────────────────
@@ -32,17 +32,24 @@ const crisisFlagSchema = new mongoose.Schema(
         },
 
         // ─── Context ───────────────────────────────────────────────────────────
-        // Brief clinical note written by the observer — NOT the raw user message.
-        // e.g. "User expressed passive suicidal ideation in context of relationship breakdown."
+        // Brief clinical note from the classifier/observer — never the raw user message.
+        // Sealed with the user's key (utils/vault.js); null for Mode B users.
         context: {
             type: String,
-            required: true
+            default: null
         },
 
         // The specific signal type that was detected
         // e.g. "personal_suicidal_ideation", "self_harm_mention", "hopelessness", "plan_disclosed"
         signalType: {
             type: String,
+            required: true
+        },
+
+        // Who raised it: the per-turn assessment, or the observer's catch-up pass
+        source: {
+            type: String,
+            enum: ["turn", "observer"],
             required: true
         },
 
@@ -77,5 +84,9 @@ const crisisFlagSchema = new mongoose.Schema(
 crisisFlagSchema.index({ userId: 1, createdAt: -1 });
 crisisFlagSchema.index({ userId: 1, level: 1 });
 crisisFlagSchema.index({ resolved: 1 });   // For future admin dashboard queries
+
+// Retention: flags are deleted automatically 12 months after creation (privacy notice,
+// /safety page). Keep FLAG_RETENTION_MS in ai/safety/flags.js in step.
+crisisFlagSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 });
 
 module.exports = mongoose.model("CrisisFlag", crisisFlagSchema, "crisis_flags");

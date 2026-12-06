@@ -11,3 +11,4 @@ tests/reports/*.txt
 tests/reports/*.json
 server.log
 .claude
+college/

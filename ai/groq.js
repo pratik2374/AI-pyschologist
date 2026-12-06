@@ -1,40 +1,40 @@
-// LLM Client — OpenAI GPT
+// LLM Client — OpenAI
 //
-// Four call types (same exports as before — nothing else in the codebase changes):
-//   1. streamTherapistResponse — main Dr. Aria response (streaming)
-//   2. runObserver             — silent clinical observer (JSON, non-streaming)
-//   3. runCompression          — chapter compression (prose, non-streaming)
-//   4. runProfileSynthesis     — longitudinal profile update (JSON, non-streaming)
+//   streamTherapistResponse — Dr. Aria's reply (streaming)
+//   completeJson            — JSON-mode call (classifier, eval judge); runObserver and
+//                             runProfileSynthesis are presets of it
+//   runCompression          — chapter compression (prose)
 //
-// Model strategy:
-//   MAIN_MODEL     = gpt-4o          → quality responses, Dr. Aria's voice
-//   FAST_MODEL     = gpt-4o-mini     → observer, compression, synthesis (cheap + fast)
-//
-// Cost per user per day (10 messages, ~8k tokens/msg):
-//   gpt-4o      main:  ~$0.25/user/day
-//   gpt-4o-mini main:  ~$0.015/user/day   ← set OPENAI_MAIN_MODEL=gpt-4o-mini to use this
+// Models are configured in the environment (validated at boot by config/env.js):
+//   OPENAI_MAIN_MODEL → Dr. Aria's streamed responses
+//   OPENAI_FAST_MODEL → observer, compression, profile synthesis (background)
 
 const OpenAI = require('openai');
+const { optionalNumber } = require('../config/env');
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-const MAIN_MODEL = process.env.OPENAI_MAIN_MODEL || 'gpt-4o';
-const FAST_MODEL = process.env.OPENAI_FAST_MODEL || 'gpt-4o-mini';
+const MAIN_MODEL = process.env.OPENAI_MAIN_MODEL;
+const FAST_MODEL = process.env.OPENAI_FAST_MODEL;
 
-const readOptionalMaxTokens = (envName) => {
-    const raw = process.env[envName];
-    if (!raw) return null;
+const tokenCap = (name) => optionalNumber(name, { min: 1, integer: true });
 
-    const parsed = parseInt(raw, 10);
-    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+const MAIN_MAX_TOKENS        = tokenCap('OPENAI_MAIN_MAX_TOKENS');
+const OBSERVER_MAX_TOKENS    = tokenCap('OPENAI_OBSERVER_MAX_TOKENS');
+const COMPRESSION_MAX_TOKENS = tokenCap('OPENAI_COMPRESSION_MAX_TOKENS');
+const SYNTHESIS_MAX_TOKENS   = tokenCap('OPENAI_SYNTHESIS_MAX_TOKENS');
 
-    return parsed;
+// Sampling temperature for Dr. Aria's replies. The default is the value selected by
+// the conversation eval (tests/eval); override per environment if needed.
+const MAIN_TEMPERATURE = optionalNumber('OPENAI_MAIN_TEMPERATURE', { min: 0, max: 2 }) ?? 0.5;
+
+// Parses a JSON object from a model reply; tolerates prose around it. Null if none.
+const parseJsonObject = (raw = '') => {
+    try { return JSON.parse(raw); } catch { /* fall through */ }
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try { return JSON.parse(match[0]); } catch { return null; }
 };
-
-const MAIN_MAX_TOKENS       = readOptionalMaxTokens('OPENAI_MAIN_MAX_TOKENS');
-const OBSERVER_MAX_TOKENS   = readOptionalMaxTokens('OPENAI_OBSERVER_MAX_TOKENS');
-const COMPRESSION_MAX_TOKENS = readOptionalMaxTokens('OPENAI_COMPRESSION_MAX_TOKENS');
-const SYNTHESIS_MAX_TOKENS  = readOptionalMaxTokens('OPENAI_SYNTHESIS_MAX_TOKENS');
 
 
 // ─── Retry helper ─────────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ const streamTherapistResponse = async (systemPrompt, messages, onChunk, onDone, 
     try {
         const request = {
             model:       MAIN_MODEL,
-            temperature: 0.75,
+            temperature: MAIN_TEMPERATURE,
             stream:      true,
             messages: [
                 { role: 'system', content: systemPrompt },
@@ -104,8 +104,9 @@ const streamTherapistResponse = async (systemPrompt, messages, onChunk, onDone, 
         onDone(fullText);
 
     } catch (err) {
-        const isRateLimit = err?.status === 429;
-        const isRetryable = isRateLimit || err?.status === 503 || err?.status === 500;
+        // An exhausted quota also returns 429, but waiting will not fix it — fail fast.
+        const isQuotaExhausted = err?.code === 'insufficient_quota' || err?.type === 'insufficient_quota';
+        const isRetryable = !isQuotaExhausted && [429, 500, 503].includes(err?.status);
 
         if (isRetryable && _attempt < MAX_RETRIES) {
             const waitMs = parseRetryWait(err) ?? RETRY_FALLBACK[_attempt];
@@ -125,93 +126,57 @@ const streamTherapistResponse = async (systemPrompt, messages, onChunk, onDone, 
 };
 
 
-// ─── 2. Silent clinical observer ──────────────────────────────────────────────
+// ─── JSON completions (observer, synthesis, classifier, eval judge) ───────────
 
 /**
- * Runs the observer prompt and returns parsed JSON, or null on failure.
- * Uses gpt-4o-mini — fast, cheap, accurate enough for structured JSON output.
+ * Single-prompt JSON-mode completion. Returns the parsed object, or null if the
+ * reply is not valid JSON. Network/API errors propagate to the caller.
+ * With `timeoutMs`, the call is not retried and aborts after that long.
  */
-const runObserver = async (observerPrompt) => {
+const completeJson = async (prompt, { model = FAST_MODEL, temperature = 0, maxTokens = null, timeoutMs = null } = {}) => {
     const request = {
-        model:           FAST_MODEL,
-        temperature:     0.1,
-        stream:          false,
-        response_format: { type: 'json_object' },   // forces valid JSON output
-        messages: [{ role: 'user', content: observerPrompt }]
+        model,
+        temperature,
+        response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content: prompt }]
     };
+    if (maxTokens) request.max_tokens = maxTokens;
 
-    if (OBSERVER_MAX_TOKENS) request.max_tokens = OBSERVER_MAX_TOKENS;
-
-    const response = await openai.chat.completions.create(request);
-
-    const raw = response.choices[0]?.message?.content || '';
-
-    try {
-        return JSON.parse(raw);
-    } catch {
-        // Fallback: extract JSON object from prose
-        const match = raw.match(/\{[\s\S]*\}/);
-        if (!match) return null;
-        try { return JSON.parse(match[0]); } catch { return null; }
-    }
+    const options = timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined;
+    const response = await openai.chat.completions.create(request, options);
+    return parseJsonObject(response.choices[0]?.message?.content);
 };
 
+// Silent clinical observer — structured analysis of the recent conversation.
+const runObserver = (observerPrompt) =>
+    completeJson(observerPrompt, { temperature: 0.1, maxTokens: OBSERVER_MAX_TOKENS });
 
-// ─── 3. Chapter compression ───────────────────────────────────────────────────
+// Longitudinal profile update from recent observations (background).
+const runProfileSynthesis = (synthesisPrompt) =>
+    completeJson(synthesisPrompt, { temperature: 0.2, maxTokens: SYNTHESIS_MAX_TOKENS });
 
-/**
- * Compresses a transcript block into a clinical narrative summary.
- * Uses gpt-4o-mini — summarization doesn't need the large model.
- */
+
+// ─── Chapter compression ──────────────────────────────────────────────────────
+
+/** Compresses a transcript block into a clinical narrative summary (prose). */
 const runCompression = async (compressionPrompt) => {
     const request = {
         model:       FAST_MODEL,
         temperature: 0.2,
-        stream:      false,
         messages: [{ role: 'user', content: compressionPrompt }]
     };
-
     if (COMPRESSION_MAX_TOKENS) request.max_tokens = COMPRESSION_MAX_TOKENS;
 
     const response = await openai.chat.completions.create(request);
-
     return response.choices[0]?.message?.content?.trim() || '';
 };
 
 
-// ─── 4. Longitudinal profile synthesis ───────────────────────────────────────
-
-/**
- * Updates the user's longitudinal profile from recent observations.
- * Uses gpt-4o-mini for speed — profile updates run in background.
- */
-const runProfileSynthesis = async (synthesisPrompt) => {
-    const request = {
-        model:           FAST_MODEL,
-        temperature:     0.2,
-        stream:          false,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: synthesisPrompt }]
-    };
-
-    if (SYNTHESIS_MAX_TOKENS) request.max_tokens = SYNTHESIS_MAX_TOKENS;
-
-    const response = await openai.chat.completions.create(request);
-
-    const raw = response.choices[0]?.message?.content || '';
-
-    try {
-        return JSON.parse(raw);
-    } catch {
-        const match = raw.match(/\{[\s\S]*\}/);
-        if (!match) return null;
-        try { return JSON.parse(match[0]); } catch { return null; }
-    }
-};
-
-
 module.exports = {
+    MAIN_MODEL,
+    MAIN_TEMPERATURE,
     streamTherapistResponse,
+    completeJson,
     runObserver,
     runCompression,
     runProfileSynthesis

@@ -1,127 +1,94 @@
 // Chapter Compressor
-// Triggered asynchronously when the number of unarchived messages exceeds COMPRESS_THRESHOLD.
+// Checked asynchronously after every Mode A turn — never blocks the user.
 //
-// Takes the oldest COMPRESS_BATCH unarchived messages, compresses them into a
-// ChapterSummary narrative using the 8B model, then marks those messages as
-// archived so they no longer load verbatim into the context window.
+// When unarchived messages exceed COMPRESS_THRESHOLD, the oldest COMPRESS_BATCH are
+// summarized into a ChapterSummary and marked archived, so they leave the verbatim
+// context window only once their summary exists (see ai/memoryConfig.js).
 //
-// This keeps the working context window bounded at ~30 messages regardless of
-// how long the conversation has been going.
-//
-// Called by observer.js after each observer run — never blocks the user.
+// Mode B users are never compressed: the server holds only their user-side
+// ciphertext, so there is nothing meaningful (or permissible) to summarize.
 
 const Message        = require('../models/Message');
 const ChapterSummary = require('../models/ChapterSummary');
 const User           = require('../models/User');
-const { runCompression } = require('./groq');
-const { decryptUserKey, decrypt, encrypt, isMasterKeyConfigured } = require('../utils/encryption');
+const { runCompression }  = require('./groq');
+const { planCompression } = require('./memoryConfig');
+const { vaultFor }        = require('../utils/vault');
 
-// Compress when unarchived message count exceeds this
-const COMPRESS_THRESHOLD = 50;
+const DUPLICATE_KEY = 11000;
 
-// Number of oldest messages to compress per run
-const COMPRESS_BATCH = 50;
+// A new turn can arrive while this user's previous compression is still waiting on
+// the model. This set skips that redundant run within a process; the unique
+// { userId, chapterNumber } index guarantees correctness across instances.
+const inFlight = new Set();
 
 
 /**
- * Checks if compression is needed and runs it if so.
- * Safe to call frequently — exits immediately if threshold not reached.
+ * Compresses the oldest unarchived messages into a chapter if the threshold is
+ * exceeded. Safe to call on every turn; never throws.
  *
  * @param {string|ObjectId} userId
  */
 const compressIfNeeded = async (userId) => {
+    const key = String(userId);
+    if (inFlight.has(key)) return;
+
+    inFlight.add(key);
     try {
-        // How many unarchived messages does this user have?
-        const unarchivedCount = await Message.countDocuments({
-            userId,
-            isArchived: false
-        });
-
-        if (unarchivedCount <= COMPRESS_THRESHOLD) return;
-
-        // Fetch the oldest COMPRESS_BATCH unarchived messages in chronological order
-        const toCompress = await Message
-            .find({ userId, isArchived: false })
-            .sort({ createdAt: 1 })
-            .limit(COMPRESS_BATCH)
-            .lean();
-
-        // Resolve user encryption key so we can decrypt message content and
-        // re-encrypt the resulting chapter summary
-        let userKeyBuffer = null;
-        if (isMasterKeyConfigured()) {
-            const user = await User.findById(userId).select('encryptionMode encryptionKeyEncrypted').lean();
-            if (user?.encryptionMode === 'A' && user?.encryptionKeyEncrypted) {
-                try { userKeyBuffer = decryptUserKey(user.encryptionKeyEncrypted); }
-                catch { /* continue without encryption if key recovery fails */ }
-            }
-        }
-
-        // Decrypt message content for compression (so the model sees plain text)
-        if (userKeyBuffer) {
-            for (const msg of toCompress) {
-                try { msg.content = decrypt(msg.content, userKeyBuffer); }
-                catch { /* leave as-is if individual message decryption fails */ }
-            }
-        }
-
-        // Need at least 10 messages to produce a meaningful summary
-        if (toCompress.length < 10) return;
-
-        // Determine the next chapter number
-        const lastChapter = await ChapterSummary
-            .findOne({ userId })
-            .sort({ chapterNumber: -1 })
-            .lean();
-
-        const nextChapterNumber = (lastChapter?.chapterNumber || 0) + 1;
-
-        // Build and run compression
-        const compressionPrompt = buildCompressionPrompt(toCompress, nextChapterNumber);
-        const summary           = await runCompression(compressionPrompt);
-
-        if (!summary || summary.length < 50) return;
-
-        // Extract quick-reference metadata (no model needed — derived from message flags)
-        const keyThemes       = extractKeyThemes(toCompress);
-        const dominantEmotion = extractDominantEmotion(toCompress);
-        const hadCrisisEvent  = toCompress.some(m => m.crisisDetected === true);
-
-        // Encrypt the summary before storing (if key available)
-        const summaryToStore = userKeyBuffer
-            ? (() => { try { return encrypt(summary, userKeyBuffer); } catch { return summary; } })()
-            : summary;
-
-        // Save the ChapterSummary
-        await ChapterSummary.create({
-            userId,
-            chapterNumber: nextChapterNumber,
-            summary: summaryToStore,
-            messageRange: {
-                fromMessageId: toCompress[0]._id,
-                toMessageId:   toCompress[toCompress.length - 1]._id,
-                fromDate:      toCompress[0].createdAt,
-                toDate:        toCompress[toCompress.length - 1].createdAt,
-                messageCount:  toCompress.length
-            },
-            keyThemes,
-            dominantEmotion,
-            hadCrisisEvent
-        });
-
-        // Mark all compressed messages as archived
-        const messageIds = toCompress.map(m => m._id);
-        await Message.updateMany(
-            { _id: { $in: messageIds } },
-            {
-                isArchived:    true,
-                chapterNumber: nextChapterNumber
-            }
-        );
-
+        await compress(userId);
     } catch (err) {
-        console.error('[ChapterCompressor] Error:', err.message);
+        // Another instance already wrote this chapter number; its messages are archived.
+        if (err?.code !== DUPLICATE_KEY) console.error('[ChapterCompressor] Error:', err.message);
+    } finally {
+        inFlight.delete(key);
     }
+};
+
+
+const compress = async (userId) => {
+    const unarchivedCount = await Message.countDocuments({ userId, isArchived: false });
+    const batchSize = planCompression(unarchivedCount);
+    if (batchSize === 0) return;
+
+    const user = await User.findById(userId).select('_id encryptionMode encryptionKeyEncrypted').lean();
+    if (!user || user.encryptionMode === 'B') return;
+
+    const vault = vaultFor(user);
+
+    const [stored, lastChapter] = await Promise.all([
+        Message.find({ userId, isArchived: false }).sort({ createdAt: 1 }).limit(batchSize).lean(),
+        ChapterSummary.findOne({ userId }).sort({ chapterNumber: -1 }).select('chapterNumber').lean()
+    ]);
+    const toCompress = stored.map(msg => ({ ...msg, content: vault.open(msg.content) }));
+
+    const chapterNumber = (lastChapter?.chapterNumber || 0) + 1;
+    const summary = await runCompression(buildCompressionPrompt(toCompress, chapterNumber));
+    if (!summary || summary.length < 50) return;
+
+    const first = toCompress[0];
+    const last  = toCompress[toCompress.length - 1];
+
+    await ChapterSummary.create({
+        userId,
+        chapterNumber,
+        summary: vault.seal(summary),
+        messageRange: {
+            fromMessageId: first._id,
+            toMessageId:   last._id,
+            fromDate:      first.createdAt,
+            toDate:        last.createdAt,
+            messageCount:  toCompress.length
+        },
+        keyThemes:       extractKeyThemes(toCompress),
+        dominantEmotion: extractDominantEmotion(toCompress),
+        hadCrisisEvent:  toCompress.some(m => m.crisisDetected === true)
+    });
+
+    // Archive only after the summary is persisted, so no message is ever in neither place.
+    await Message.updateMany(
+        { _id: { $in: toCompress.map(m => m._id) } },
+        { isArchived: true, chapterNumber }
+    );
 };
 
 
@@ -129,7 +96,7 @@ const compressIfNeeded = async (userId) => {
 
 /**
  * Builds the compression prompt.
- * Instructs the 8B model to write a third-person clinical narrative summary.
+ * Instructs the model to write a third-person clinical narrative summary.
  */
 const buildCompressionPrompt = (messages, chapterNumber) => {
     const transcript = messages
@@ -183,4 +150,4 @@ const extractDominantEmotion = (messages) => {
 };
 
 
-module.exports = { compressIfNeeded, COMPRESS_THRESHOLD };
+module.exports = { compressIfNeeded, buildCompressionPrompt };

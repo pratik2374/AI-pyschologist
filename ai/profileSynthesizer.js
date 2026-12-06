@@ -10,6 +10,8 @@
 
 const Observation         = require('../models/Observation');
 const LongitudinalProfile = require('../models/LongitudinalProfile');
+const User                = require('../models/User');
+const { vaultFor, openObservation, openProfile, sealProfile } = require('../utils/vault');
 const { runProfileSynthesis } = require('./groq');
 
 // How many recent observations to include in each synthesis run
@@ -24,18 +26,17 @@ const OBSERVATION_WINDOW = 10;
  */
 const synthesizeProfile = async (userId) => {
     try {
-        // Fetch recent observations in chronological order
-        const observations = await Observation
-            .find({ userId })
-            .sort({ createdAt: -1 })
-            .limit(OBSERVATION_WINDOW)
-            .lean()
-            .then(obs => obs.reverse());
+        const [user, storedObservations, storedProfile] = await Promise.all([
+            User.findById(userId).select('encryptionKeyEncrypted').lean(),
+            Observation.find({ userId }).sort({ createdAt: -1 }).limit(OBSERVATION_WINDOW).lean(),
+            LongitudinalProfile.findOne({ userId }).lean()   // may not exist yet — that's fine
+        ]);
 
-        if (observations.length === 0) return;
+        if (!user || storedObservations.length === 0) return;
 
-        // Fetch existing profile (may not exist yet — that's fine)
-        const existingProfile = await LongitudinalProfile.findOne({ userId }).lean();
+        const vault = vaultFor(user);
+        const observations    = storedObservations.reverse().map(obs => openObservation(vault, obs));
+        const existingProfile = openProfile(vault, storedProfile);
 
         // Build synthesis prompt
         const synthesisPrompt = buildSynthesisPrompt(observations, existingProfile);
@@ -85,7 +86,7 @@ const synthesizeProfile = async (userId) => {
 
         await LongitudinalProfile.findOneAndUpdate(
             { userId },
-            { $set: profileUpdate },
+            { $set: sealProfile(vault, profileUpdate) },
             { upsert: true, new: true }
         );
 
