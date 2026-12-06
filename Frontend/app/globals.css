@@ -25,6 +25,25 @@
   font-family: var(--font-kalam), cursive;
 }
 
+/* Chromium ignores text-align on a date input's value; centre its editor instead.
+   The left padding matches the calendar icon on the right, so the date sits in the middle. */
+.date-centered::-webkit-datetime-edit {
+  flex: 0 1 auto;
+  margin-inline: auto;
+}
+.date-centered::-webkit-date-and-time-value {
+  text-align: center;
+}
+.date-centered::-webkit-calendar-picker-indicator {
+  margin-inline-start: 0;
+}
+@supports selector(::-webkit-datetime-edit) {
+  .date-centered {
+    display: block;
+    padding-left: calc(0.5rem + 1.25em);
+  }
+}
+
 /* Custom scrollbar matching app style */
 .custom-scrollbar::-webkit-scrollbar {
   width: 8px;

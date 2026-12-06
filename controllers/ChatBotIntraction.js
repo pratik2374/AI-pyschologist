@@ -15,8 +15,8 @@
 // POST /chat/summarize  Mode B only: summarises a block of device-held messages into a
 //                       chapter that is returned to the device. Nothing is stored.
 //
-// SSE events: chunk · safety (crisis referral) · done (with the opener on a Mode B
-// first session) · error
+// SSE events: chunk · safety (crisis referral) · done (with the opener on a first
+// session) · error
 
 const Message           = require('../models/Message');
 const User              = require('../models/User');
@@ -77,10 +77,10 @@ exports.currChat = async (req, res) => {
         const { userMsg } = turn;
 
         // ── Store the turn (Mode A only, sealed) ───────────────────────────────
-        // A first-ever Mode A session stores the opener as the first message; a Mode B
-        // device receives it in the `done` event instead.
-        if (isFirstSession && !isPrivate) {
-            const opener = firstSessionOpener(user?.preferredName || null);
+        // A first-ever session opens with the AI-disclosure opener. The device receives it
+        // in the `done` event; Mode A also stores it as the first message.
+        const opener = isFirstSession ? firstSessionOpener(user?.preferredName || null) : null;
+        if (opener && !isPrivate) {
             await Message.create({ userId, role: 'aria', content: vault.seal(opener) });
             context.messages.unshift({ role: 'assistant', content: opener });
         }
@@ -163,11 +163,7 @@ exports.currChat = async (req, res) => {
 
         const ariaMessage = isPrivate ? null : await Message.create({ userId, role: 'aria', content: vault.seal(reply) });
 
-        if (!clientDisconnected) {
-            sse(res, isPrivate && isFirstSession
-                ? { type: 'done', opener: firstSessionOpener(user?.preferredName || null) }
-                : { type: 'done' });
-        }
+        if (!clientDisconnected) sse(res, opener ? { type: 'done', opener } : { type: 'done' });
         res.end();
 
         // ── Background work (Mode A only; never blocks the reply) ──────────────

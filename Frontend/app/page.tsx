@@ -141,7 +141,7 @@ export default function OnboardingScreen() {
                   type="date"
                   value={formData.dateOfBirth}
                   onChange={e => setFormData({...formData, dateOfBirth: e.target.value})}
-                  className="w-full bg-transparent border-b border-[#D5D0C5]/60 py-3 px-2 focus:outline-none focus:border-[#5C7060] transition-colors text-lg text-center font-serif text-[#2C332E]"
+                  className="date-centered w-full bg-transparent border-b border-[#D5D0C5]/60 py-3 px-2 focus:outline-none focus:border-[#5C7060] transition-colors text-lg text-center font-serif text-[#2C332E]"
                 />
               </label>
             </div>
@@ -242,12 +242,16 @@ export default function OnboardingScreen() {
             
             <div className="space-y-6 flex flex-col items-center">
               <input 
-                type="text" 
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                aria-label="6-digit code"
                 maxLength={6}
-                placeholder="------" 
+                placeholder="------"
                 value={formData.otp}
-                onChange={e => setFormData({...formData, otp: e.target.value})}
-                className="w-32 bg-transparent border-b-2 border-[#D5D0C5] py-4 px-2 focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-3xl tracking-[0.5em] text-center font-serif text-[#2C332E]" 
+                onChange={e => setFormData({...formData, otp: e.target.value.replace(/\D/g, '')})}
+                // pl adds the letter-spacing that trails the last digit, so the code sits centred.
+                className="w-full max-w-[18rem] bg-transparent border-b-2 border-[#D5D0C5] py-4 pr-2 pl-[calc(0.5rem+0.5em)] focus:outline-none focus:border-[#5C7060] transition-colors placeholder-[#B8B4AA] text-3xl tracking-[0.5em] text-center font-serif text-[#2C332E]"
               />
             </div>
             

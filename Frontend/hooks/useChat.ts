@@ -28,8 +28,11 @@ export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  // Sending waits for the history: a late history response would replace the turn in progress.
+  const [historyReady, setHistoryReady] = useState(false);
   const [safety, setSafety] = useState<SafetyAlert | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const historyRequestRef = useRef(0);
   // Private mode: the device-held conversation (sealed in IndexedDB between turns).
   const privateRef = useRef<PrivateData | null>(null);
 
@@ -45,19 +48,28 @@ export function useChat() {
     setIsTyping(false);
   };
 
+  // Only the latest call applies its result (effects run twice in development).
   const fetchHistory = async () => {
+    const request = ++historyRequestRef.current;
+    const isLatest = () => request === historyRequestRef.current;
     try {
       if (isPrivate) {
-        privateRef.current = await loadPrivate(user._id);
-        setMessages(privateRef.current.messages);
+        const stored = await loadPrivate(user._id);
+        if (!isLatest()) return;
+        privateRef.current = stored;
+        setMessages(stored.messages);
         return;
       }
       const { messages } = await getChatHistory();
+      if (!isLatest()) return;
       setMessages(messages.map(m => ({ id: m._id, role: m.role, content: m.content })));
     } catch (err) {
+      if (!isLatest()) return;
       if (err instanceof ApiError && err.status === 401) router.replace('/login');
       else if (isPrivate) appendMessage({ id: newId(), role: 'aria', content: STORAGE_UNAVAILABLE, isError: true });
       else console.error('Failed to fetch history', err);
+    } finally {
+      if (isLatest()) setHistoryReady(true);
     }
   };
 
@@ -96,7 +108,7 @@ export function useChat() {
   };
 
   const sendMessage = async () => {
-    if (!input.trim()) return;
+    if (!input.trim() || !historyReady || isTyping) return;
 
     const userMsg: Message = { id: newId(), role: 'user', content: input };
     const ariaMsgId = newId();
@@ -193,6 +205,7 @@ export function useChat() {
     input,
     setInput,
     isTyping,
+    historyReady,
     safety,
     dismissSafety: () => setSafety(null),
     sendMessage,

@@ -10,7 +10,8 @@ import { useAiReminder } from '@/hooks/useAiReminder';
 
 
 export default function TherapyRoom() {
-  const { messages, input, setInput, isTyping, safety, dismissSafety, sendMessage, fetchHistory } = useChat();
+  const { messages, input, setInput, isTyping, historyReady, safety, dismissSafety, sendMessage, fetchHistory } = useChat();
+  const canSend = historyReady && !isTyping;
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const aiReminder = useAiReminder();
 
@@ -68,7 +69,7 @@ export default function TherapyRoom() {
       {/* Chat Area - Manuscript format */}
       <div className="flex-1 w-full overflow-y-auto custom-scrollbar">
         <div className="w-full max-w-3xl mx-auto px-6 space-y-16 pb-48 pt-24">
-        {messages.length === 0 && !isTyping && (
+        {historyReady && messages.length === 0 && !isTyping && (
           <div className="flex items-center justify-center h-full">
             <span className="text-sm text-[#A39E93] italic font-serif">It&apos;s quiet in here...</span>
           </div>
@@ -96,16 +97,16 @@ export default function TherapyRoom() {
             <textarea 
               rows={1}
               aria-label="Message Aria"
-              placeholder="Take your time..."
+              placeholder={historyReady ? "Take your time..." : "Opening your journal..."}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={isTyping}
+              disabled={!canSend}
               className="w-full bg-transparent resize-none py-1 px-2 focus:outline-none text-[#2C332E] placeholder-[#8A9386] text-xl font-handwritten max-h-32 leading-relaxed"
             />
             <button 
               type="submit"
-              disabled={isTyping || !input.trim()}
+              disabled={!canSend || !input.trim()}
               aria-label="Share message"
               className="text-[#475A4A] hover:bg-white/50 focus-visible:ring-2 focus-visible:ring-[#475A4A]/50 focus:outline-none rounded-full font-handwritten text-xl px-4 py-1 transition-all flex items-center shrink-0 disabled:opacity-50"
             >
